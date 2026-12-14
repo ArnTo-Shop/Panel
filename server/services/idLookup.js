@@ -261,4 +261,5 @@ const lookup = async (rawId) => {
     };
 };
 
-module.exports = { lookup, decode, shapeUser };
+// findServer / findChannel / findApp: also Tools → Webhook lookup (webhookLookup.js).
+module.exports = { lookup, decode, shapeUser, findServer, findChannel, findApp };

@@ -4,6 +4,7 @@ const video = require("../services/videoDownloader");
 const fx = require("../services/fxRates");
 const vietqrBanks = require("../services/vietqrBanks");
 const idLookup = require("../services/idLookup");
+const webhookLookup = require("../services/webhookLookup");
 
 // The Tools page's small features (client/src/pages/tools), two routers:
 //
@@ -23,6 +24,8 @@ const idLookup = require("../services/idLookup");
 //     GET    /fx/rates               market rates (vs USD) + Vietcombank's VND buy/sell, cached
 //     GET    /vietqr/banks           VietQR's bank list (code, BIN, name, logo), cached a day
 //     GET    /discord-id/:id         when it was made, who / what it is on Discord, and on this panel
+//     POST   /webhook/lookup         { url } → does a webhook URL work, where it posts, who made
+//                                    it, where this panel uses it (body: the URL is a secret)
 //
 //   /api/tools/video/file          no login: a plain link cannot send Authorization
 //     GET    /:id?t=<ticket>         the finished file; the ticket comes only from the
@@ -75,6 +78,7 @@ panel.delete(
 panel.get("/fx/rates", handle(() => fx.rates()));
 panel.get("/vietqr/banks", handle(async () => ({ banks: await vietqrBanks.bankList() })));
 panel.get("/discord-id/:id", handle((req) => idLookup.lookup(req.params.id)));
+panel.post("/webhook/lookup", handle((req) => webhookLookup.lookup(req.body?.url)));
 
 const videoFile = express.Router();
 videoFile.get("/:id", (req, res, next) => {

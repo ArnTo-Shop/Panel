@@ -87,6 +87,14 @@ export const TOOLS = [
         component: lazy(() => import("./DiscordIdLookup")),
     },
     {
+        id: "webhook",
+        title: "Webhook lookup",
+        description: "Paste a Discord webhook URL: does it still work, its name, the server and channel it posts in, who made it, and where this panel uses it.",
+        icon: "webhook",
+        keywords: ["webhook", "discord", "url", "lookup", "check", "channel", "server", "leak", "leaked", "tra webhook", "kiem tra webhook", "thong tin webhook", "webhook song", "webhook chet", "lo webhook"],
+        component: lazy(() => import("./WebhookLookup")),
+    },
+    {
         id: "discord-devtools",
         title: "Discord DevTools scripts",
         description: "Ready-to-paste Console scripts for Discord DevTools: Game Variety, HypeSquad and Quests.",

@@ -2,6 +2,7 @@
 // at once (it is in the ID); GET /api/tools/discord-id/:id then says what it is
 // on Discord — user, bot, server, channel — through the panel's bot, and what
 // this panel knows about it (buyer, projects, reseller, supporter).
+// The cards are shared with Tools → Webhook lookup (WebhookLookup.jsx).
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../../api/client";
@@ -19,11 +20,11 @@ const idsIn = (text) => [...new Set(String(text || "").match(/\d{17,20}/g) || []
 
 const createdAt = (id) => Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
 
-const vnTime = (ms) =>
+export const vnTime = (ms) =>
     new Date(ms).toLocaleString("en-GB", { timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 /** "3 years, 2 months" / "12 days" / "5 hours". */
-const age = (ms) => {
+export const age = (ms) => {
     const diff = Date.now() - ms;
     const days = Math.floor(diff / 86_400_000);
     if (days < 1) {
@@ -36,7 +37,7 @@ const age = (ms) => {
     return [years && `${years} year${years === 1 ? "" : "s"}`, months && `${months} month${months === 1 ? "" : "s"}`].filter(Boolean).join(", ");
 };
 
-function Card({ title, children, right }) {
+export function Card({ title, children, right }) {
     return (
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -69,14 +70,14 @@ function Created({ id }) {
 }
 
 // A picture Discord's CDN no longer serves (a removed banner or decoration) shows nothing, not a broken icon.
-const hideBroken = (e) => {
+export const hideBroken = (e) => {
     e.currentTarget.style.display = "none";
 };
 
-function UserCard({ u }) {
+export function UserCard({ u, title }) {
     return (
         <Card
-            title={u.bot ? "Bot" : "User"}
+            title={title || (u.bot ? "Bot" : "User")}
             right={
                 <a href={`https://discord.com/users/${u.id}`} target="_blank" rel="noreferrer" className="btn-ghost btn-sm" style={{ textDecoration: "none" }}>
                     <Icon name="externalLink" size={12} /> Open on Discord
@@ -145,7 +146,7 @@ function UserCard({ u }) {
     );
 }
 
-function AppCard({ app }) {
+export function AppCard({ app }) {
     return (
         <Card
             title="Application"
@@ -172,7 +173,7 @@ const SERVER_VIA = {
     widget: "From the server's widget.",
 };
 
-function ServerCard({ s }) {
+export function ServerCard({ s }) {
     if (s.hidden) {
         return (
             <Card title="Server">
@@ -213,9 +214,9 @@ function ServerCard({ s }) {
     );
 }
 
-function ChannelCard({ c }) {
+export function ChannelCard({ c, title = "Channel" }) {
     return (
-        <Card title="Channel">
+        <Card title={title}>
             {c.hidden ? (
                 <p style={MUTED}>A channel has this ID, but the panel's bot cannot see it.</p>
             ) : (

@@ -257,6 +257,15 @@ const currentScan = () => {
 };
 const reloadAt = () => (kvGet(SCAN_TRIED) || 0) + RELOAD_EVERY_MS;
 
+/** Tools → Webhook lookup: is this webhook on the list? Never its token. */
+const listedWebhook = (id) => {
+    const scan = currentScan();
+    const w = scan?.webhooks?.find((x) => x.id === String(id));
+    if (!w) return null;
+    const channel = scan.channels.find((c) => c.id === w.channelId);
+    return { name: w.name, channelName: channel?.name || null, guildName: scan.guild.name || null, usable: !!w.token, loadedAt: scan.at || null };
+};
+
 const WHY = {
     no_scan: "The webhook list has not been loaded yet — press Reload",
     no_roles: "The panel has not read your Discord roles yet — sign out and in again, or wait a few minutes",
@@ -963,6 +972,7 @@ module.exports = {
     reload,
     create,
     fetchByLink,
+    listedWebhook,
     readThroughWebhook,
     send,
     edit,
