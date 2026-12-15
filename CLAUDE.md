@@ -142,7 +142,7 @@ mãi: Terminal, Systems/Nodes, Panel manage, Git keys, Proxy/Proxies, Bots, Lava
 |---|---|---|
 | panel (repo này) | `E:\Code\NodeJs\Discord\My_Projects\bot-panel` | panel + `agent/` + `bot-lib/` |
 | ArnTo-Auto | `E:\Code\NodeJs\Discord\ArnTo\ArnTo-Auto` | bán tự động: AutoBank QR, Auto Quest, Auto Badge, Deco Gift; nhận `quest.event`, `badge.event`, `dm.send` |
-| ArnTo-Shop | `…\ArnTo\ArnTo-Shop` | ticket, đơn `arnto_N`, /new /done, /menu, /supporter-*, /ctv-*, /server |
+| ArnTo-Shop | `…\ArnTo\ArnTo-Shop` | ticket, đơn `arnto_N`, /new /done, /menu, /supporter-*, /ctv-* |
 | ArnTo-assistant | `…\ArnTo\ArnTo-assistant` | decor (/decor-load), /kho /giao, /voucher, gửi Messages, DM link gift |
 | ArnTo-SelfBot | `…\ArnTo\ArnTo-SelfBot` | lệnh `$` (chỉ nhận từ bot ArnTo, Staff/Supporter, chính nó) |
 | decor-site | `…\My_Projects\decor-site` | site tĩnh trên Vercel, đọc snapshot `data/*.json` |
@@ -324,8 +324,8 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   động trên trang Resellers ở cả 4 nơi (Quest, Badge, Deco Gift trên Discord, Deco Gift tạo trên web);
   để trống = giá thường. Đơn ticket vẫn theo kênh giá CTV của owner.
 - **Xoá đơn shop** (2026-10-26): xoá được đơn ở **mọi trạng thái** (trừ Deco Gift — Auto quản), không báo
-  khách; xoá = gỡ khỏi `orders`, `monthlyOrders` (thống kê tháng), lịch sử + `spent` của buyer, bảo hành
-  /server, tin waiting-list — một hàm `deleteOrder` của Shop cho cả `/order-remove` lẫn panel (bus
+  khách; xoá = gỡ khỏi `orders`, `monthlyOrders` (thống kê tháng), lịch sử + `spent` của buyer,
+  tin waiting-list — một hàm `deleteOrder` của Shop cho cả `/order-remove` lẫn panel (bus
   `order.delete`). Nút Delete trên trang Orders: **owner only**.
 - **Forms** (2026-10-27): trang Forms quản **toàn bộ** `/form` của ArnTo-assistant (nội dung, ô nhập, câu nhắc
   selfbot, role được xem, số ngày giữ); thông tin khách nhập chỉ nằm ở bot, không lên panel. Câu nhắc: assistant
