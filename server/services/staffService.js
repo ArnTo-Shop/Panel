@@ -279,6 +279,8 @@ const describePerms = (perms, grants = []) =>
         })
         .join(", ") || "no pages";
 const who = (s) => `**${s?.userTag || s?.userId}**`;
+// Stored perms keep the order the page sent them in; compare them by page.
+const sortedPerms = (perms) => Object.fromEntries(Object.entries(perms).sort(([a], [b]) => a.localeCompare(b)));
 
 const rowToStaff = (r) => {
     if (!r) return r;
@@ -329,12 +331,19 @@ const list = () =>
             return { ...rowToStaff(r), online: s ? { id: s.id, since: s.created_at, lastSeenAt: s.last_seen_at, ip: s.ip, ua: s.ua } : null };
         });
 
-const add = async ({ userId, perms, grants, note }) => {
+/**
+ * `copiedFrom` names the staff member whose access the owner started from
+ * (Add → "Copy access from", or Duplicate on their row). It only shapes the
+ * panel log line — the pages given are still `perms`/`grants`, as sent. A
+ * source removed meanwhile is simply left out of the line.
+ */
+const add = async ({ userId, perms, grants, note, copiedFrom }) => {
     const id = String(userId || "").trim();
     if (!SNOWFLAKE.test(id)) throw httpError(400, "Enter the person's Discord user ID");
     if (getStaff(id)) throw httpError(409, "This person already has panel access");
     const p = cleanPerms(perms || {});
     const g = cleanGrants(grants || [], p);
+    const src = copiedFrom && SNOWFLAKE.test(String(copiedFrom)) ? getStaff(String(copiedFrom)) : null;
     // Their name, when the panel's Discord bot can look it up; the login fills it in otherwise.
     let tag = null;
     try { tag = (await require("./discordBus").userTag(id)) || null; } catch { /* unknown user or bus down */ }
@@ -343,7 +352,10 @@ const add = async ({ userId, perms, grants, note }) => {
         .prepare("INSERT INTO staff (user_id, user_tag, perms, grants, note, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .run(id, tag, JSON.stringify(p), JSON.stringify(g), String(note || "").slice(0, 300), t, t);
     const added = getStaff(id);
-    panelLog.add("owner", `Owner gave ${who(added)} (\`${id}\`) panel access — ${describePerms(p, g)}`);
+    // Same pages, levels and grants as the source, or changed on the way?
+    const same = src && JSON.stringify(sortedPerms(added.perms)) === JSON.stringify(sortedPerms(src.perms)) && JSON.stringify(added.grants) === JSON.stringify(src.grants);
+    const from = src ? (same ? ` (same as ${who(src)})` : ` (started from ${who(src)}'s access)`) : "";
+    panelLog.add("owner", `Owner gave ${who(added)} (\`${id}\`) panel access — ${describePerms(p, g)}${from}`);
     return added;
 };
 

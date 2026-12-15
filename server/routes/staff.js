@@ -6,7 +6,7 @@ const staffService = require("../services/staffService");
 //
 //   GET    /                      { staff, pages, grants, settings }
 //   PUT    /settings              { clientId, clientSecret, redirectUri, guildId, roleId }
-//   POST   /                      { userId, perms, grants?, note }
+//   POST   /                      { userId, perms, grants?, note, copiedFrom? }  (copiedFrom: panel log only)
 //   PUT    /:userId               { perms?, grants?, note? }
 //   DELETE /:userId               removes them and ends their session
 //   GET    /sessions?userId=      newest first

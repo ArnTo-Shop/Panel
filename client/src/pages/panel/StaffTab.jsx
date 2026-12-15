@@ -158,9 +158,22 @@ function PermsGrid({ pages, grants, perms, held, onChange, onGrant }) {
     );
 }
 
-function StaffModal({ pages, grants, member, onClose, onSaved }) {
+const pageCount = (s) => {
+    const n = Object.keys(s.perms || {}).length;
+    return n === 1 ? "1 page" : `${n} pages`;
+};
+
+// Adding someone can start from another person's access ("Copy access from", or
+// Duplicate on their row): their pages, levels and ticks are filled in once and
+// can still be changed before adding — the two are separate from then on. The
+// note is theirs alone. A copied tick (See revenue) is called out, so the shop's
+// income is never handed on without the owner noticing.
+function StaffModal({ pages, grants, staff, member, copyFrom, onClose, onSaved }) {
     const adding = !member;
-    const [d, setD] = useState(() => ({ userId: member?.userId || "", note: member?.note || "", perms: { ...(member?.perms || {}) }, grants: [...(member?.grants || [])] }));
+    const [d, setD] = useState(() => {
+        const base = member || copyFrom;
+        return { userId: member?.userId || "", note: member?.note || "", perms: { ...(base?.perms || {}) }, grants: [...(base?.grants || [])], from: copyFrom?.userId || "" };
+    });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const set = (patch) => setD((cur) => ({ ...cur, ...patch }));
@@ -169,11 +182,18 @@ function StaffModal({ pages, grants, member, onClose, onSaved }) {
     const held = d.grants.filter((k) => perms[grants.find((g) => g.key === k)?.page]);
     const toggleGrant = (key, on) => setD((cur) => ({ ...cur, grants: on ? [...cur.grants.filter((k) => k !== key), key] : cur.grants.filter((k) => k !== key) }));
 
+    const source = d.from ? staff.find((s) => s.userId === d.from) : null;
+    const copiedGrants = source ? grants.filter((g) => held.includes(g.key) && source.grants?.includes(g.key)) : [];
+    const copyAccess = (userId) => {
+        const src = staff.find((s) => s.userId === userId);
+        setD((cur) => ({ ...cur, from: src ? userId : "", perms: { ...(src?.perms || {}) }, grants: [...(src?.grants || [])] }));
+    };
+
     const submit = async (e) => {
         e.preventDefault();
         setBusy(true); setError("");
         try {
-            if (adding) await api.post("/staff", { userId: d.userId.trim(), note: d.note, perms, grants: held });
+            if (adding) await api.post("/staff", { userId: d.userId.trim(), note: d.note, perms, grants: held, copiedFrom: source?.userId });
             else await api.put(`/staff/${member.userId}`, { note: d.note, perms, grants: held });
             onSaved();
         } catch (err) {
@@ -189,6 +209,25 @@ function StaffModal({ pages, grants, member, onClose, onSaved }) {
                     <Field label="Discord user ID" hint="They sign in with this Discord account, and need the Staff role in the server.">
                         <input className="input mono" value={d.userId} onChange={(e) => set({ userId: e.target.value.trim() })} placeholder="953525563878948914" autoFocus />
                     </Field>
+                )}
+                {adding && staff.length > 0 && (
+                    <Field label="Copy access from" hint="Fills in their pages and ticks below. You can still change them before adding. The note is not copied.">
+                        <select className="input" value={d.from} onChange={(e) => copyAccess(e.target.value)}>
+                            <option value="">Nobody (start empty)</option>
+                            {staff.map((s) => (
+                                <option key={s.userId} value={s.userId}>{s.userTag || s.userId} · {pageCount(s)}</option>
+                            ))}
+                        </select>
+                    </Field>
+                )}
+                {copiedGrants.length > 0 && (
+                    <Notice tone="warning">
+                        Also copied from {source.userTag || source.userId}:{" "}
+                        {copiedGrants.map((g, i) => (
+                            <span key={g.key}>{i ? "; " : ""}<strong>{g.label}</strong>{g.hint ? ` — ${g.hint}` : ""}</span>
+                        ))}
+                        . Untick {copiedGrants.length > 1 ? "them" : "it"} below if this person should not have {copiedGrants.length > 1 ? "them" : "it"}.
+                    </Notice>
                 )}
                 <div>
                     <p style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)", margin: "0 0 8px" }}>Pages</p>
@@ -278,7 +317,7 @@ function Activity({ staff, refreshKey }) {
 export default function StaffTab() {
     const [data, setData] = useState(null); // { staff, pages, settings }
     const [error, setError] = useState("");
-    const [modal, setModal] = useState(null); // { member? }
+    const [modal, setModal] = useState(null); // { member? } to edit, { copyFrom? } to add
     const [confirm, setConfirm] = useState(null);
     const [refreshKey, setRefreshKey] = useState(0);
 
@@ -319,7 +358,7 @@ export default function StaffTab() {
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            {modal && <StaffModal pages={pages} grants={grants} member={modal.member} onClose={() => setModal(null)} onSaved={() => { setModal(null); changed(); }} />}
+            {modal && <StaffModal pages={pages} grants={grants} staff={staff} member={modal.member} copyFrom={modal.copyFrom} onClose={() => setModal(null)} onSaved={() => { setModal(null); changed(); }} />}
             {confirm && <ConfirmModal {...confirm} onCancel={() => setConfirm(null)} />}
 
             <LoginSettings settings={settings} onSaved={load} />
@@ -379,6 +418,7 @@ export default function StaffTab() {
                                     </td>
                                     <td className="actions">
                                         <button className="btn-ghost btn-sm" onClick={() => setModal({ member: s })} title="Pages and note"><Icon name="pencil" /></button>
+                                        <button className="btn-ghost btn-sm" onClick={() => setModal({ copyFrom: s })} title="Add someone with the same access"><Icon name="copy" /></button>
                                         {s.online && (
                                             <button
                                                 className="btn-ghost btn-sm"

@@ -198,6 +198,30 @@ const login = (userId, member, extra = {}) => {
         assert.deepStrictEqual(minh.perms, {});
     });
 
+    await test("adding from someone else's access names them in the panel log", async () => {
+        const SRC = "700000000000000002";
+        const SAME = "700000000000000003";
+        const CHANGED = "700000000000000004";
+        const GONE = "700000000000000005";
+        const JUNK = "700000000000000006";
+        await staff.add({ userId: SRC, perms: { stock: "edit", orders: "view" }, grants: ["orders.revenue"] });
+        // The same pages in another order, and the same tick: "same as".
+        const same = await staff.add({ userId: SAME, perms: { orders: "view", stock: "edit" }, grants: ["orders.revenue"], copiedFrom: SRC });
+        assert.deepStrictEqual(same.grants, ["orders.revenue"]);
+        assert.match(lastLog().text, new RegExp(`gave \\*\\*${SAME}\\*\\* .* \\(same as \\*\\*${SRC}\\*\\*\\)$`));
+        // The tick taken off on the way: still from them, but changed.
+        await staff.add({ userId: CHANGED, perms: { orders: "view", stock: "edit" }, grants: [], copiedFrom: SRC });
+        assert.match(lastLog().text, new RegExp(`\\(started from \\*\\*${SRC}\\*\\*'s access\\)$`));
+        // copiedFrom only shapes the log: what is given is perms/grants as sent.
+        assert.deepStrictEqual(staff.getStaff(CHANGED).grants, []);
+        // A source removed meanwhile, or not an ID at all: the line just leaves it out.
+        await staff.add({ userId: GONE, perms: { stock: "view" }, copiedFrom: "700000000000000099" });
+        assert.doesNotMatch(lastLog().text, /same as|started from/);
+        await staff.add({ userId: JUNK, perms: { stock: "view" }, copiedFrom: "**everyone**" });
+        assert.doesNotMatch(lastLog().text, /same as|started from|everyone/);
+        for (const id of [SRC, SAME, CHANGED, GONE, JUNK]) staff.remove(id);
+    });
+
     await test("only known pages and levels", async () => {
         assert.throws(() => staff.update(LAN, { perms: { terminal: "edit" } }), /Unknown page/);
         assert.throws(() => staff.update(LAN, { perms: { stock: "admin" } }), /view or edit/);
