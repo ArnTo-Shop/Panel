@@ -173,16 +173,23 @@ const SERVER_VIA = {
     widget: "From the server's widget.",
 };
 
+// Everything else about a server (invites, widget, owner…) is in Tools → Server lookup.
+const moreAbout = (id) => (
+    <Link to={`/tools/server?id=${id}`} className="btn-ghost btn-sm" style={{ textDecoration: "none" }}>
+        <Icon name="search" size={12} /> Server lookup
+    </Link>
+);
+
 export function ServerCard({ s }) {
     if (s.hidden) {
         return (
-            <Card title="Server">
+            <Card title="Server" right={moreAbout(s.id)}>
                 <p style={MUTED}>A server has this ID, but it shows nothing: its widget is off and it is not discoverable.</p>
             </Card>
         );
     }
     return (
-        <Card title="Server">
+        <Card title="Server" right={moreAbout(s.id)}>
             <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                 {s.iconUrl ? (
                     <img src={s.iconUrl} alt="" width={56} height={56} style={{ width: 56, height: 56, borderRadius: 14 }} />

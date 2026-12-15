@@ -95,6 +95,14 @@ export const TOOLS = [
         component: lazy(() => import("./WebhookLookup")),
     },
     {
+        id: "server",
+        title: "Server lookup",
+        description: "A Discord server from its ID or an invite link: name, members, online, boosts, verification, owner, the widget and invites — whatever Discord makes public.",
+        icon: "users",
+        keywords: ["discord", "server", "guild", "invite", "discord.gg", "vanity", "boost", "members", "widget", "lookup", "tra server", "kiem tra server", "thong tin server", "link moi", "so thanh vien"],
+        component: lazy(() => import("./ServerLookup")),
+    },
+    {
         id: "discord-devtools",
         title: "Discord DevTools scripts",
         description: "Ready-to-paste Console scripts for Discord DevTools: Game Variety, HypeSquad and Quests.",
