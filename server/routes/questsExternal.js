@@ -11,12 +11,12 @@ const { orderArg } = require("../services/autoShopOrders");
 // Errors answer `err.vi` when there is one: arnto-auto shows the text to the buyer
 // in Vietnamese, while `err.message` is the English the panel's own pages show.
 
-/** POST /preview { token } — resolve + list available quests */
+/** POST /preview { token, userAgent? } — resolve + list available quests */
 router.post("/preview", async (req, res, next) => {
     try {
-        const { token } = req.body || {};
+        const { token, userAgent } = req.body || {};
         if (!token) return res.status(400).json({ error: "token required" });
-        res.json(await questService.previewToken(token));
+        res.json(await questService.previewToken(token, userAgent ?? null));
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.vi ?? err.message });
         next(err);
@@ -24,20 +24,23 @@ router.post("/preview", async (req, res, next) => {
 });
 
 /**
- * POST /start { token, mode, selectedQuestIds, webhookUrl, ref, order? }
- * Start (or update) running quests for an account. `webhookUrl` receives quest
+ * POST /start { token, userAgent?, mode, selectedQuestIds, webhookUrl, ref, order? }
+ * Start (or update) running quests for an account. `userAgent` (optional) is the
+ * account's own Discord client UA, used in place of the built-in one so the token
+ * survives longer; blank falls back to the built-in UA. `webhookUrl` receives quest
  * events (quest_start/quest_done/status/removed) with the opaque `ref` echoed back.
  * `order` { id, price, reseller? }: the payment this run is for — it goes into the
  * shop's books at that price (services/autoShopOrders.js).
  */
 router.post("/start", async (req, res, next) => {
     try {
-        const { token, mode, selectedQuestIds, webhookUrl, ref } = req.body || {};
+        const { token, userAgent, mode, selectedQuestIds, webhookUrl, ref } = req.body || {};
         if (!token) return res.status(400).json({ error: "token required" });
         const order = orderArg(req.body?.order);
         res.status(201).json(
             await questService.startAccount({
                 token,
+                userAgent: userAgent ?? null,
                 mode,
                 selectedQuestIds,
                 webhookUrl,
@@ -70,17 +73,18 @@ router.get("/", async (req, res, next) => {
 });
 
 /**
- * POST /monthly { token, months, ref, webhookUrl, expiresAt?, order? } — activate/extend a
- * monthly plan. `expiresAt` moves in a plan arnto-auto had to run itself (months is
- * then ignored; the time left until expiresAt is added instead). `order` as in /start.
+ * POST /monthly { token, userAgent?, months, ref, webhookUrl, expiresAt?, order? } —
+ * activate/extend a monthly plan. `userAgent` as in /start. `expiresAt` moves in a plan
+ * arnto-auto had to run itself (months is then ignored; the time left until expiresAt is
+ * added instead). `order` as in /start.
  */
 router.post("/monthly", async (req, res, next) => {
     try {
-        const { token, months, ref, webhookUrl, expiresAt } = req.body || {};
+        const { token, userAgent, months, ref, webhookUrl, expiresAt } = req.body || {};
         if (!token) return res.status(400).json({ error: "token required" });
         const order = orderArg(req.body?.order);
         res.status(201).json(
-            await questMonthly.activate({ token, months, ref, webhookUrl, expiresAt, order, webhookBotId: req.apiCaller?.botId ?? null }),
+            await questMonthly.activate({ token, userAgent: userAgent ?? null, months, ref, webhookUrl, expiresAt, order, webhookBotId: req.apiCaller?.botId ?? null }),
         );
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.vi ?? err.message });

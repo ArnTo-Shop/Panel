@@ -268,6 +268,9 @@ function _publicRec(r) {
         completedCount: r.completedCount ?? 0,
         error: r.error ?? null,
         running: running.has(r.accountId),
+        // Not secret (unlike the token) — shown on /quests so the owner can see which
+        // accounts carry a real user-agent. null = the built-in desktop UA is used.
+        userAgent: r.userAgent ?? null,
         ref: r.webhookRef ?? null,
         addedAt: r.addedAt,
         updatedAt: r.updatedAt,
@@ -287,9 +290,11 @@ async function getAccount(accountId) {
     return rec && !_isExpired(rec) ? _publicRec(rec) : null;
 }
 
-/** Resolve a token and fetch its quests (for the UI to pick from). No storage. */
-async function previewToken(token) {
-    const resolved = await resolveDiscordAccount(token, await proxyPool.agentForKey(token));
+/** Resolve a token and fetch its quests (for the UI to pick from). No storage.
+ *  `userAgent` (optional): the account's own Discord client UA, used in place of the
+ *  built-in one for every request of this token (questEngine._desktopUA). */
+async function previewToken(token, userAgent = null) {
+    const resolved = await resolveDiscordAccount(token, await proxyPool.agentForKey(token), userAgent);
     if (!resolved.ok) {
         const e = new Error(resolved.reason);
         e.vi = resolved.reasonVi; // what /api/external/quests answers (shown to the buyer)
@@ -331,6 +336,7 @@ async function previewToken(token) {
  */
 async function startAccount({
     token,
+    userAgent = null,
     mode = "all",
     selectedQuestIds = [],
     webhookUrl,
@@ -344,7 +350,7 @@ async function startAccount({
     // launches it via restore(). Nothing runs yet, so no lease either.
     const { paused } = await questSettings.get();
     const lease = paused ? null : await proxyPool.acquire(token);
-    const resolved = await resolveDiscordAccount(token, lease ? lease.agent : await proxyPool.agentForKey(token));
+    const resolved = await resolveDiscordAccount(token, lease ? lease.agent : await proxyPool.agentForKey(token), userAgent);
     if (!resolved.ok) {
         // A dead token is not the proxy's fault; anything else might be.
         lease?.release({ failed: !resolved.invalidToken });
@@ -393,6 +399,8 @@ async function startAccount({
         accountId,
         username: resolved.username,
         ...enc,
+        // Blank → null → the built-in desktop UA (the decision: optional everywhere).
+        userAgent: (userAgent && String(userAgent).trim()) || null,
         mode: mode === "select" ? "select" : "all",
         selectedQuestIds: mode === "select" ? cleanIds : [],
         webhookUrl: hookUrl,
@@ -435,7 +443,7 @@ async function resumeAccount(accountId) {
     if (running.has(accountId)) throw _httpError("The account is already running.", 409);
     const token = _decrypt(rec);
     if (!token) throw _httpError("Could not decrypt the token (secret changed?).", 409);
-    return startAccount({ token, mode: rec.mode, selectedQuestIds: rec.selectedQuestIds ?? [], resume: true });
+    return startAccount({ token, userAgent: rec.userAgent ?? null, mode: rec.mode, selectedQuestIds: rec.selectedQuestIds ?? [], resume: true });
 }
 
 /** Give the account's egress route back to the pool. Safe to call twice. */
@@ -485,9 +493,9 @@ const UNREADABLE_TOKEN = "Could not decrypt the stored token (secret changed?)."
  *   unknown — no verdict (Discord or the proxy unreachable): nothing is changed.
  * `reason` is English (stored on the record, shown on /quests) and keeps the HTTP code.
  */
-async function tokenVerdict(token) {
+async function tokenVerdict(token, userAgent = null) {
     if (!token) return { state: "dead", unreadable: true, reason: UNREADABLE_TOKEN };
-    const resolved = await resolveDiscordAccount(token, await proxyPool.agentForKey(token));
+    const resolved = await resolveDiscordAccount(token, await proxyPool.agentForKey(token), userAgent);
     if (resolved.ok) return { state: "valid", reason: null, username: resolved.username };
     return { state: resolved.invalidToken ? "dead" : "unknown", reason: resolved.reason };
 }
@@ -504,7 +512,7 @@ async function tokenVerdict(token) {
 async function checkToken(accountId, { notify = false } = {}) {
     const rec = await _getRec(accountId);
     if (!rec || _isExpired(rec)) throw _httpError("Account not found.", 404);
-    const verdict = await tokenVerdict(_decrypt(rec));
+    const verdict = await tokenVerdict(_decrypt(rec), rec.userAgent ?? null);
     const out = {
         accountId,
         username: rec.username,
@@ -559,14 +567,14 @@ async function checkToken(accountId, { notify = false } = {}) {
  * other IP for one call costs nothing; the run itself still goes out on the token's
  * own route. Never falls back to going out directly.
  */
-async function _lookWithFallback(token) {
+async function _lookWithFallback(token, userAgent = null) {
     const first = await proxyPool.routeForKey(token);
-    const resolved = await resolveDiscordAccount(token, first?.agent ?? null);
+    const resolved = await resolveDiscordAccount(token, first?.agent ?? null, userAgent);
     if (resolved.ok || resolved.invalidToken || !first) return resolved;
     const other = await proxyPool.routeForKey(token, { exclude: [first.id] });
     if (!other) return resolved;
     console.warn(`[Quest] Token check: no answer through "${first.label}" (${resolved.reason}) — asking through "${other.label}".`);
-    return resolveDiscordAccount(token, other.agent);
+    return resolveDiscordAccount(token, other.agent, userAgent);
 }
 
 /**
@@ -576,8 +584,8 @@ async function _lookWithFallback(token) {
  * /users/@me through the token's usual egress, no lease. Throws 400 (another
  * account), 401 (Discord refused it) or 502 (no answer).
  */
-async function resolveReplacement(accountId, token) {
-    const resolved = await _lookWithFallback(token);
+async function resolveReplacement(accountId, token, userAgent = null) {
+    const resolved = await _lookWithFallback(token, userAgent);
     if (!resolved.ok) throw _httpError(resolved.reason, resolved.invalidToken ? 401 : 502);
     if (String(resolved.accountId) !== String(accountId)) {
         throw _httpError(
@@ -598,11 +606,13 @@ async function resolveReplacement(accountId, token) {
  * failed for another reason: only the token changes, Run again uses it.
  * Null when this account has no single order. Returns { plan, status, restarted, note }.
  */
-async function replaceToken(accountId, token, resolved) {
+async function replaceToken(accountId, token, resolved, userAgent = null) {
     const rec = await _getRec(accountId);
     if (!rec || _isExpired(rec)) return null;
+    // Blank → null → the built-in desktop UA, same rule as a fresh start.
+    const ua = (userAgent && String(userAgent).trim()) || null;
     // The buyer heard about the old token; a death of this one is news again.
-    await _updateRec(accountId, { ..._encrypt(token), username: resolved.username, tokenDeadToldAt: null });
+    await _updateRec(accountId, { ..._encrypt(token), userAgent: ua, username: resolved.username, tokenDeadToldAt: null });
     const hook = webhooks.get(accountId);
     if (hook) hook.username = resolved.username;
 
@@ -613,7 +623,7 @@ async function replaceToken(accountId, token, resolved) {
     }
     const PAUSED = "Auto Quest is paused — the run goes on with the new token on the resume.";
     try {
-        const acc = await startAccount({ token, mode: rec.mode, selectedQuestIds: rec.selectedQuestIds ?? [], resume: true });
+        const acc = await startAccount({ token, userAgent: ua, mode: rec.mode, selectedQuestIds: rec.selectedQuestIds ?? [], resume: true });
         out.status = acc.status;
         out.restarted = true;
         out.note =
@@ -712,7 +722,7 @@ async function _resume(rec, attempt = 1) {
         return false;
     }
     const lease = await proxyPool.acquire(token);
-    const resolved = await resolveDiscordAccount(token, lease.agent);
+    const resolved = await resolveDiscordAccount(token, lease.agent, rec.userAgent ?? null);
     if (!resolved.ok) {
         lease.release({ failed: !resolved.invalidToken });
         await _setStatus(rec.accountId, resolved.invalidToken ? "token_dead" : "error", {

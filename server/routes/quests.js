@@ -45,6 +45,7 @@ async function combinedList() {
             completedCount,
             running: busy,
             ref: m.ref ?? null,
+            userAgent: m.userAgent ?? null,
             quests,
         };
     });
@@ -155,12 +156,12 @@ router.post("/control/stop", async (req, res, next) => {
     }
 });
 
-/** POST /api/quests/preview { token } — resolve token + list its available quests */
+/** POST /api/quests/preview { token, userAgent? } — resolve token + list its available quests */
 router.post("/preview", async (req, res, next) => {
     try {
-        const { token } = req.body || {};
+        const { token, userAgent } = req.body || {};
         if (!token) return res.status(400).json({ error: "Missing token." });
-        res.json(await questService.previewToken(token));
+        res.json(await questService.previewToken(token, userAgent ?? null));
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.message });
         next(err);
@@ -168,7 +169,7 @@ router.post("/preview", async (req, res, next) => {
 });
 
 /**
- * POST /api/quests/start { token, mode, selectedQuestIds, ref, months }
+ * POST /api/quests/start { token, userAgent?, mode, selectedQuestIds, ref, months }
  * Manual add (bypasses arnto-auto). `ref` = the owner's Discord user id so the
  * bot can tell whose token this is (and DM them). mode "monthly" activates a monthly
  * plan instead of an immediate run. Its quest events go to the project that
@@ -178,7 +179,7 @@ router.post("/preview", async (req, res, next) => {
  */
 router.post("/start", async (req, res, next) => {
     try {
-        const { token, mode, selectedQuestIds, ref, months } = req.body || {};
+        const { token, userAgent, mode, selectedQuestIds, ref, months } = req.body || {};
         if (!token) return res.status(400).json({ error: "Missing token." });
         const ownerRef = ref ? String(ref).trim() : null;
         // No URL: the callback is addressed to a project, delivered on the bus.
@@ -189,6 +190,7 @@ router.post("/start", async (req, res, next) => {
             return res.status(201).json(
                 await questMonthly.activate({
                     token,
+                    userAgent: userAgent ?? null,
                     months: months || 1,
                     ref: ownerRef,
                     webhookUrl,
@@ -200,6 +202,7 @@ router.post("/start", async (req, res, next) => {
         res.status(201).json(
             await questService.startAccount({
                 token,
+                userAgent: userAgent ?? null,
                 mode,
                 selectedQuestIds,
                 ref: ownerRef,
@@ -253,8 +256,9 @@ router.post("/:accountId/check-token", async (req, res, next) => {
 });
 
 /**
- * POST /api/quests/:accountId/token { token } — replace the stored token by hand (the
- * buyer sent a new one to staff, or the admin logged in again). The token must log
+ * POST /api/quests/:accountId/token { token, userAgent? } — replace the stored token by
+ * hand (the buyer sent a new one to staff, or the admin logged in again). An optional
+ * userAgent is stored with it (blank → the built-in UA). The token must log
  * into this same account. It goes on every record of the account — its single order
  * AND its monthly plan: one Discord account, one working token, and the account page
  * only shows one of the two. A single order the dead token stopped runs again
@@ -265,15 +269,16 @@ router.post("/:accountId/token", async (req, res, next) => {
     try {
         const { accountId } = req.params;
         const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+        const userAgent = typeof req.body?.userAgent === "string" ? req.body.userAgent.trim() : null;
         if (!token) return res.status(400).json({ error: "Missing token." });
         const hasSingle = !!(await questService.getAccount(accountId));
         const hasMonthly = (await questMonthly.list()).some((m) => m.accountId === accountId);
         if (!hasSingle && !hasMonthly) return res.status(404).json({ error: "Account not found." });
 
-        const resolved = await questService.resolveReplacement(accountId, token);
+        const resolved = await questService.resolveReplacement(accountId, token, userAgent);
         const updated = [
-            await questService.replaceToken(accountId, token, resolved),
-            await questMonthly.replaceToken(accountId, token, resolved),
+            await questService.replaceToken(accountId, token, resolved, userAgent),
+            await questMonthly.replaceToken(accountId, token, resolved, userAgent),
         ].filter(Boolean);
         res.json({ accountId, username: resolved.username, updated });
     } catch (err) {

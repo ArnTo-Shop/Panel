@@ -47,6 +47,14 @@ const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
     "discord/1.0.9253 Chrome/148.0.7778.280 Electron/42.7.1 Safari/537.36";
 
+// UA trình bày cho token của khách. Có UA thật của client khách (nhập cùng token) thì
+// dùng nó ở cả header `user-agent` lẫn `browser_user_agent` trong x-super-properties —
+// Discord thấy đúng UA đã quen nên ít xoá token hơn; để trống thì về USER_AGENT.
+function _ua(userAgent) {
+    const ua = userAgent == null ? "" : String(userAgent).trim();
+    return ua || USER_AGENT;
+}
+
 // Giữ nguyên nhịp của bản đã chạy thành công: 50 game/request (150 event), nghỉ 300ms.
 const BATCH_SIZE = 50;
 const BATCH_DELAY = 300;
@@ -136,7 +144,7 @@ const _tokenDead = () =>
         vi: "Token không hợp lệ hoặc đã chết",
     });
 
-function _superProps(buildNumber, session, locale = DEFAULT_LOCALE) {
+function _superProps(buildNumber, session, locale = DEFAULT_LOCALE, userAgent = USER_AGENT) {
     return Buffer.from(
         JSON.stringify({
             os: "Windows",
@@ -148,7 +156,7 @@ function _superProps(buildNumber, session, locale = DEFAULT_LOCALE) {
             app_arch: "x64",
             system_locale: locale,
             has_client_mods: false,
-            browser_user_agent: USER_AGENT,
+            browser_user_agent: userAgent,
             browser_version: "42.7.1",
             os_sdk_version: "26200",
             client_build_number: buildNumber,
@@ -356,11 +364,13 @@ class BadgeSender {
      */
     constructor(
         token,
-        { agent = null, cookie = "", retryDelays = RETRY_DELAYS, batchDelay = BATCH_DELAY } = {},
+        { agent = null, cookie = "", userAgent = null, retryDelays = RETRY_DELAYS, batchDelay = BATCH_DELAY } = {},
     ) {
         this.token = String(token).trim();
         this.agent = agent;
         this.cookie = cookie;
+        // UA của tài khoản này (xem _ua); trống về USER_AGENT. Dùng ở mọi lời gọi.
+        this.userAgent = _ua(userAgent);
         this.retryDelays = retryDelays;
         this.batchDelay = batchDelay;
         // Retry-After (ms) của lần post gần nhất trả 429, null nếu không có.
@@ -390,8 +400,8 @@ class BadgeSender {
             res = await axios.get(ME_URL, {
                 headers: {
                     authorization: this.token,
-                    "user-agent": USER_AGENT,
-                    "x-super-properties": _superProps(this.buildNumber, this.session),
+                    "user-agent": this.userAgent,
+                    "x-super-properties": _superProps(this.buildNumber, this.session, this.locale, this.userAgent),
                 },
                 timeout: 15_000,
                 validateStatus: () => true,
@@ -522,11 +532,11 @@ class BadgeSender {
             "content-type": "application/json",
             origin: "https://discord.com",
             referer: "https://discord.com/channels/@me",
-            "user-agent": USER_AGENT,
+            "user-agent": this.userAgent,
             "x-debug-options": "bugReporterEnabled",
             "x-discord-locale": this.locale,
             "x-discord-timezone": _tzFor(this.locale),
-            "x-super-properties": _superProps(this.buildNumber, this.session, this.locale),
+            "x-super-properties": _superProps(this.buildNumber, this.session, this.locale, this.userAgent),
         };
         if (this.cookie) headers.cookie = this.cookie;
         this.retryAfterMs = null;
@@ -627,8 +637,9 @@ const HYPESQUAD_URL = `${API}/hypesquad/online`;
  *
  * @param {1|2|3} houseId  1 Bravery · 2 Brilliance · 3 Balance
  */
-async function setHypeSquad(token, houseId, { agent = null, locale = DEFAULT_LOCALE } = {}) {
+async function setHypeSquad(token, houseId, { agent = null, locale = DEFAULT_LOCALE, userAgent = null } = {}) {
     const buildNumber = await getBuildNumber();
+    const ua = _ua(userAgent);
     const session = {
         heartbeatSession: crypto.randomUUID(),
         launchSignature: crypto.randomUUID(),
@@ -640,8 +651,8 @@ async function setHypeSquad(token, houseId, { agent = null, locale = DEFAULT_LOC
             headers: {
                 authorization: token,
                 "content-type": "application/json",
-                "user-agent": USER_AGENT,
-                "x-super-properties": _superProps(buildNumber, session, locale),
+                "user-agent": ua,
+                "x-super-properties": _superProps(buildNumber, session, locale, ua),
                 "accept-language": locale,
                 "x-discord-locale": locale,
                 "x-discord-timezone": _tzFor(locale),

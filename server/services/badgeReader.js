@@ -26,6 +26,14 @@ const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
     "discord/1.0.9253 Chrome/148.0.7778.280 Electron/42.7.1 Safari/537.36";
 
+// UA trình bày khi đọc badge/profile của một tài khoản. Có UA thật của client khách
+// (nhập cùng token) thì dùng nó ở cả header `user-agent` lẫn `browser_user_agent` của
+// x-super-properties; để trống thì về USER_AGENT cố định. Dùng chung token thì cùng UA.
+function _ua(userAgent) {
+    const ua = userAgent == null ? "" : String(userAgent).trim();
+    return ua || USER_AGENT;
+}
+
 // badge_id (số) -> key trong catalog
 const BY_ID = Object.fromEntries(
     Object.entries(BADGE_CATALOG).map(([key, cat]) => [cat.badgeId, key]),
@@ -47,7 +55,7 @@ const _tokenDead = () =>
         vi: "Token không hợp lệ hoặc đã chết",
     });
 
-function _superProps(buildNumber) {
+function _superProps(buildNumber, userAgent = USER_AGENT) {
     return Buffer.from(
         JSON.stringify({
             os: "Windows",
@@ -59,7 +67,7 @@ function _superProps(buildNumber) {
             app_arch: "x64",
             system_locale: "en-US",
             has_client_mods: false,
-            browser_user_agent: USER_AGENT,
+            browser_user_agent: userAgent,
             browser_version: "42.7.1",
             os_sdk_version: "26200",
             client_build_number: buildNumber,
@@ -71,11 +79,12 @@ function _superProps(buildNumber) {
     ).toString("base64");
 }
 
-async function _headers(token) {
+async function _headers(token, userAgent) {
+    const ua = _ua(userAgent);
     return {
         authorization: token,
-        "user-agent": USER_AGENT,
-        "x-super-properties": _superProps(await getBuildNumber()),
+        "user-agent": ua,
+        "x-super-properties": _superProps(await getBuildNumber(), ua),
         // Pin locale: info_label là chuỗi đã format ("9,844 games played"). Đổi
         // locale là đổi dấu phân cách, và parse sẽ sai.
         "x-discord-locale": "en-US",
@@ -139,9 +148,9 @@ function _fillMissing(found) {
     return out;
 }
 
-async function _get(path, token) {
+async function _get(path, token, userAgent) {
     return axios.get(API + path, {
-        headers: await _headers(token),
+        headers: await _headers(token, userAgent),
         timeout: 20_000,
         validateStatus: () => true,
     });
@@ -156,13 +165,13 @@ async function _get(path, token) {
  * gửi thừa và khách được nâng cấp miễn phí, nên luôn gọi 2 lần khi lần đầu không
  * thấy badge nào ta quan tâm.
  */
-async function _fetchBadges(path, token) {
-    let res = await _get(path, token);
+async function _fetchBadges(path, token, userAgent) {
+    let res = await _get(path, token, userAgent);
     if (res.status === 200 && Array.isArray(res.data?.badges)) {
         const hit = res.data.badges.some((b) => BY_ID[b.badge_id]);
         if (hit) return res;
         await new Promise((r) => setTimeout(r, 900));
-        const again = await _get(path, token);
+        const again = await _get(path, token, userAgent);
         if (again.status === 200 && Array.isArray(again.data?.badges)) return again;
     }
     return res;
@@ -174,8 +183,8 @@ async function _fetchBadges(path, token) {
  * Kiểm token + thông tin tài khoản. Tên hàm có từ hồi game badge chỉ bán cho
  * Nitro; giờ `hasNitro` chỉ còn để hiển thị trên đơn.
  */
-async function checkNitro(token) {
-    const res = await _get("/users/@me", token);
+async function checkNitro(token, userAgent = null) {
+    const res = await _get("/users/@me", token, userAgent);
     if (res.status === 401 || res.status === 403) throw _tokenDead();
     if (res.status !== 200) {
         throw _err(`Discord returned HTTP ${res.status}`, 502, { vi: `Discord trả HTTP ${res.status}` });
@@ -204,9 +213,9 @@ async function checkNitro(token) {
  * Nitro `taynhocuto1811`). Nếu sau này thấy một acc 404 mà thật ra đã có tiến
  * độ, đơn của nó sẽ gửi thừa: sửa ở đây, đừng sửa ở nơi gọi.
  */
-async function readSelf(token, userId) {
-    let res = await _fetchBadges("/users/@me/badges", token);
-    if (res.status === 404 && userId) res = await _fetchBadges(`/users/${userId}/badges`, token);
+async function readSelf(token, userId, userAgent = null) {
+    let res = await _fetchBadges("/users/@me/badges", token, userAgent);
+    if (res.status === 404 && userId) res = await _fetchBadges(`/users/${userId}/badges`, token, userAgent);
     if (res.status === 401) throw _tokenDead();
     if (res.status === 404) return { userId, source: "empty", badges: _fillMissing({}) };
     if (res.status !== 200 || !Array.isArray(res.data?.badges)) {
@@ -231,10 +240,11 @@ async function readSelf(token, userId) {
  *
  * @returns {Promise<string[]>} danh sách badge id
  */
-async function readProfileBadges(token, userId) {
+async function readProfileBadges(token, userId, userAgent = null) {
     const res = await _get(
         `/users/${userId}/profile?with_mutual_guilds=false&with_mutual_friends=false`,
         token,
+        userAgent,
     );
     if (res.status === 401 || res.status === 403) throw _tokenDead();
     if (res.status !== 200 || !Array.isArray(res.data?.badges)) {
@@ -257,16 +267,16 @@ async function readProfileBadges(token, userId) {
  * Chỉ đọc được cho CHÍNH chủ token (không đọc được của người khác), và không
  * cần Nitro.
  */
-async function readPlayedApplicationIds(token) {
-    const res = await _get("/users/@me/activities/statistics/applications", token);
+async function readPlayedApplicationIds(token, userAgent = null) {
+    const res = await _get("/users/@me/activities/statistics/applications", token, userAgent);
     if (res.status === 401 || res.status === 403) throw _tokenDead();
     if (res.status !== 200 || !Array.isArray(res.data)) return [];
     return res.data.map((a) => String(a.application_id)).filter(Boolean);
 }
 
 /** Tài khoản đang ở nhà HypeSquad nào (1/2/3), hoặc null. */
-async function readHypeSquadHouse(token, userId) {
-    const ids = await readProfileBadges(token, userId);
+async function readHypeSquadHouse(token, userId, userAgent = null) {
+    const ids = await readProfileBadges(token, userId, userAgent);
     for (const house of [1, 2, 3]) {
         if (ids.includes(`hypesquad_house_${house}`)) return house;
     }

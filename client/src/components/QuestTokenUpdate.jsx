@@ -14,6 +14,7 @@ const PLAN = { single: "Single order", monthly: "Monthly plan" };
 
 export default function QuestTokenUpdate({ account, onClose, onChanged }) {
     const [token, setToken] = useState("");
+    const [userAgent, setUserAgent] = useState(account.userAgent ?? "");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
     const [result, setResult] = useState(null);
@@ -24,7 +25,10 @@ export default function QuestTokenUpdate({ account, onClose, onChanged }) {
         setBusy(true);
         setError(null);
         try {
-            const { data } = await api.post(`/quests/${account.accountId}/token`, { token: token.trim() });
+            const { data } = await api.post(`/quests/${account.accountId}/token`, {
+                token: token.trim(),
+                userAgent: userAgent.trim(),
+            });
             setResult(data);
             setToken("");
             onChanged?.();
@@ -76,6 +80,21 @@ export default function QuestTokenUpdate({ account, onClose, onChanged }) {
                                 setError(null);
                             }}
                         />
+                    </label>
+                    <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                        <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)" }}>User-agent (optional)</span>
+                        <input
+                            className="input mono"
+                            autoComplete="off"
+                            placeholder="The account's own Discord client user-agent"
+                            value={userAgent}
+                            disabled={busy}
+                            onChange={(e) => setUserAgent(e.target.value)}
+                        />
+                        <span style={{ fontSize: 11, color: "var(--text-dim)", lineHeight: 1.5 }}>
+                            Stored with the token and sent on every request so Discord sees a user-agent it
+                            knows — the token lasts longer. Leave empty to use the built-in one.
+                        </span>
                     </label>
                     {error && <Notice tone="danger">{error}</Notice>}
                     <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>

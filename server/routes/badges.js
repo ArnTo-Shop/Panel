@@ -45,7 +45,7 @@ const manualCheck = (fn) => async (req, res, next) => {
         if (!String(req.body?.token ?? "").trim()) {
             return res.status(400).json({ error: "Paste the account's token" });
         }
-        res.json(await fn({ token: req.body.token }));
+        res.json(await fn({ token: req.body.token, userAgent: req.body.userAgent ?? null }));
     } catch (err) {
         if (err.status) return fail(res, err);
         next(err);
@@ -58,14 +58,14 @@ router.post("/manual/check-token", ownerOnly, manualCheck(badgeService.checkManu
 /** POST /api/badges/manual/check-badges { token } — tiến độ badge + catalog cho form thêm tay */
 router.post("/manual/check-badges", ownerOnly, manualCheck(badgeService.checkManualBadges));
 
-/** POST /api/badges/manual { token, badgeKey, tierKey, currentValue?, note? } — đơn miễn phí */
+/** POST /api/badges/manual { token, userAgent?, badgeKey, tierKey, currentValue?, note? } — đơn miễn phí */
 router.post("/manual", ownerOnly, async (req, res, next) => {
     try {
-        const { token, badgeKey, tierKey, currentValue, note } = req.body || {};
+        const { token, userAgent, badgeKey, tierKey, currentValue, note } = req.body || {};
         if (!badgeKey || !tierKey) return res.status(400).json({ error: "Pick a badge and a tier" });
         res.status(201).json(
             await badgeService.createManualOrder(
-                { token, badgeKey, tierKey, currentValue: currentValue ?? null, note },
+                { token, userAgent: userAgent ?? null, badgeKey, tierKey, currentValue: currentValue ?? null, note },
                 req.auth.username ?? "owner",
             ),
         );

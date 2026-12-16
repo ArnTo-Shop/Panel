@@ -62,6 +62,7 @@ function AccountSummary({ account }) {
 
 export default function ManualBadgeModal({ onClose, onCreated }) {
     const [token, setToken] = useState("");
+    const [userAgent, setUserAgent] = useState("");
     const [tokenInfo, setTokenInfo] = useState(null); // answer of "Check token"
     const [account, setAccount] = useState(null); // answer of "Check badges"
     const [checking, setChecking] = useState(null); // "token" | "badges" | null
@@ -118,10 +119,10 @@ export default function ManualBadgeModal({ onClose, onCreated }) {
         setTierKey("");
         try {
             if (what === "token") {
-                const { data } = await api.post("/badges/manual/check-token", { token: token.trim() }, { timeout: 30_000 });
+                const { data } = await api.post("/badges/manual/check-token", { token: token.trim(), userAgent: userAgent.trim() }, { timeout: 30_000 });
                 setTokenInfo(data);
             } else {
-                const { data } = await api.post("/badges/manual/check-badges", { token: token.trim() }, { timeout: 60_000 });
+                const { data } = await api.post("/badges/manual/check-badges", { token: token.trim(), userAgent: userAgent.trim() }, { timeout: 60_000 });
                 setAccount(data);
             }
         } catch (err) {
@@ -139,7 +140,7 @@ export default function ManualBadgeModal({ onClose, onCreated }) {
         try {
             const { data } = await api.post(
                 "/badges/manual",
-                { token: token.trim(), badgeKey, tierKey, currentValue: needsValue ? entered : null, note },
+                { token: token.trim(), userAgent: userAgent.trim(), badgeKey, tierKey, currentValue: needsValue ? entered : null, note },
                 { timeout: 60_000 },
             );
             setCreated(data);
@@ -153,6 +154,7 @@ export default function ManualBadgeModal({ onClose, onCreated }) {
 
     const again = () => {
         setToken("");
+        setUserAgent("");
         setTokenInfo(null);
         setAccount(null);
         setBadgeKey("");
@@ -230,6 +232,19 @@ export default function ManualBadgeModal({ onClose, onCreated }) {
                     <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
                         Check token only asks Discord whether the token works. Check badges reads the account&apos;s progress to pick a tier. The
                         token is stored encrypted with the order, like a customer&apos;s.
+                    </span>
+
+                    <span style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)", marginTop: 4 }}>User-agent (optional)</span>
+                    <input
+                        className="input mono"
+                        autoComplete="off"
+                        aria-label="User-agent"
+                        placeholder="The account's own Discord client user-agent"
+                        value={userAgent}
+                        onChange={(e) => setUserAgent(e.target.value)}
+                    />
+                    <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+                        Sent on every request for this token so Discord sees a user-agent it knows — the token lasts longer. Leave empty to use the built-in one.
                     </span>
                 </form>
 

@@ -168,7 +168,7 @@ function _webhook(rec, event) {
  * hand on /quests, or an older ArnTo-Auto) it counts months × the regular monthly
  * price. A plan handed over with expiresAt was bought before — no order.
  */
-async function activate({ token, months = 1, ref, webhookUrl, webhookBotId = null, expiresAt = null, order = null, manual = false }) {
+async function activate({ token, userAgent = null, months = 1, ref, webhookUrl, webhookBotId = null, expiresAt = null, order = null, manual = false }) {
     const untilMs = expiresAt == null ? null : new Date(expiresAt).getTime();
     if (untilMs !== null && !(untilMs > Date.now())) {
         const e = new Error("expiresAt must be a date in the future.");
@@ -176,7 +176,7 @@ async function activate({ token, months = 1, ref, webhookUrl, webhookBotId = nul
         e.status = 400;
         throw e;
     }
-    const resolved = await resolveDiscordAccount(token, await proxyPool.agentForKey(token));
+    const resolved = await resolveDiscordAccount(token, await proxyPool.agentForKey(token), userAgent);
     if (!resolved.ok) {
         const e = new Error(resolved.reason);
         e.vi = resolved.reasonVi; // what /api/external/quests answers (shown to the buyer)
@@ -197,6 +197,9 @@ async function activate({ token, months = 1, ref, webhookUrl, webhookBotId = nul
         accountId,
         username: resolved.username,
         ..._encrypt(token),
+        // Blank → null → the built-in desktop UA (the decision: optional everywhere).
+        // The account's own Discord client UA, used for every request of this token.
+        userAgent: (userAgent && String(userAgent).trim()) || null,
         monthlyExpiresAt,
         webhookUrl: webhookUrl ?? existing?.webhookUrl ?? null,
         // The owner goes with the URL: a new URL brings its caller's project.
@@ -260,6 +263,7 @@ function _publicRec(r, lastError = null) {
         active: _isActive(r),
         purgeAt: _purgeAt(r),
         ref: r.ref ?? null,
+        userAgent: r.userAgent ?? null,
         lastError,
     };
 }
@@ -359,7 +363,7 @@ async function _fail(rec, failure, { notify = true } = {}) {
 async function checkToken(accountId, { notify = false } = {}) {
     const rec = await db.findOne(MODEL, { accountId });
     if (!rec || _isPurgeable(rec)) throw _conflict("Account not found.", 404);
-    const verdict = await questService.tokenVerdict(_decrypt(rec));
+    const verdict = await questService.tokenVerdict(_decrypt(rec), rec.userAgent ?? null);
     await _outcomeChain;
     const last = ((await db.get(OUTCOME_KEY)) || {})[accountId] ?? null;
     const busy = isRunning(accountId);
@@ -418,10 +422,12 @@ async function checkToken(accountId, { notify = false } = {}) {
  * passes. Nothing runs now: the next pass (or Run now) uses it. Null when this
  * account has no plan. Same result shape as questService.replaceToken.
  */
-async function replaceToken(accountId, token, resolved) {
+async function replaceToken(accountId, token, resolved, userAgent = null) {
     const rec = await db.findOne(MODEL, { accountId });
     if (!rec || _isPurgeable(rec)) return null;
-    await db.findOneAndUpdate(MODEL, { accountId }, { ..._encrypt(token), username: resolved.username, updatedAt: Date.now() });
+    // Blank → null → the built-in desktop UA, same rule as a fresh activate.
+    const ua = (userAgent && String(userAgent).trim()) || null;
+    await db.findOneAndUpdate(MODEL, { accountId }, { ..._encrypt(token), userAgent: ua, username: resolved.username, updatedAt: Date.now() });
     await _outcomeChain;
     let last = ((await db.get(OUTCOME_KEY)) || {})[accountId] ?? null;
     const busy = isRunning(accountId);
@@ -477,7 +483,7 @@ async function _runAccount(rec, abort, { canRetry = false, runId = null, route =
     let failure = null; // { status, error } when this account's pass failed
     activeIds.set(rec.accountId, rec.username);
     try {
-        const resolved = await resolveDiscordAccount(token, lease.agent);
+        const resolved = await resolveDiscordAccount(token, lease.agent, rec.userAgent ?? null);
         if (!resolved.ok) {
             egressFailed = !resolved.invalidToken;
             if (resolved.invalidToken) {
@@ -678,7 +684,7 @@ async function runEnrollScan(abort = { stopped: false }, { progress = {} } = {})
         }
         const lease = await proxyPool.acquire(token);
         try {
-            const resolved = await resolveDiscordAccount(token, lease.agent);
+            const resolved = await resolveDiscordAccount(token, lease.agent, rec.userAgent ?? null);
             if (!resolved.ok) {
                 if (resolved.invalidToken) await tokenDead(rec, TOKEN_DEAD_TEXT);
                 continue;

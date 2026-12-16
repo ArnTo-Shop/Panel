@@ -219,9 +219,9 @@ function _headroomToNextTier(badgeKey, currentValue) {
  * (lỗi HTTP, rate limit…). `vi` là câu khách thấy trên Auto. Đừng để chữ "token"
  * lọt vào câu này — bot sẽ hiểu nhầm thành token chết.
  */
-async function _readOwn(token, me) {
+async function _readOwn(token, me, userAgent = null) {
     try {
-        return await badgeReader.readSelf(token, me.userId);
+        return await badgeReader.readSelf(token, me.userId, userAgent);
     } catch (err) {
         if (err.invalidToken) throw err;
         throw _err(
@@ -243,8 +243,8 @@ async function _readOwn(token, me) {
  * `buyerId` = Discord id người trả tiền (không phải tài khoản nhận badge): là CTV
  * thì báo giá CTV của mốc khi có (`reseller: true`).
  */
-async function quote({ token, badgeKey, tierKey, buyerId = null }) {
-    const me = await badgeReader.checkNitro(token);
+async function quote({ token, userAgent = null, badgeKey, tierKey, buyerId = null }) {
+    const me = await badgeReader.checkNitro(token, userAgent);
     const q = await pricingStore.quote(badgeKey, tierKey, { reseller: resellers.isReseller(buyerId) });
 
     let current = null;
@@ -255,13 +255,13 @@ async function quote({ token, badgeKey, tierKey, buyerId = null }) {
         // Nitro nên ai cũng đọc được. Đang ở nhà khác vẫn mua được (đổi nhà là
         // hành vi hợp lệ); chỉ chặn khi mua đúng nhà đang có, vì tiền sẽ vô ích.
         try {
-            current = await badgeReader.readHypeSquadHouse(token, me.userId);
+            current = await badgeReader.readHypeSquadHouse(token, me.userId, userAgent);
             alreadyOwned = current === q.houseId;
         } catch {
             current = null;
         }
     } else {
-        const read = await _readOwn(token, me);
+        const read = await _readOwn(token, me, userAgent);
         current = read.badges[badgeKey]?.value ?? null;
         alreadyOwned = current !== null && q.threshold !== null && current >= q.threshold;
     }
@@ -291,13 +291,13 @@ async function quote({ token, badgeKey, tierKey, buyerId = null }) {
  * Bot dùng cái này ngay sau khi khách dán token, để ẩn những mốc khách đã sở hữu
  * và ẩn hẳn game badge khi tài khoản không mua được (`tieredReason` nói vì sao).
  */
-async function check({ token }) {
-    const me = await badgeReader.checkNitro(token);
+async function check({ token, userAgent = null }) {
+    const me = await badgeReader.checkNitro(token, userAgent);
     let values = null;
     let tieredReason = null;
     let tieredCode = null;
     try {
-        const read = await _readOwn(token, me);
+        const read = await _readOwn(token, me, userAgent);
         values = Object.fromEntries(
             Object.entries(read.badges).map(([k, b]) => [
                 k,
@@ -314,7 +314,7 @@ async function check({ token }) {
     // lọc. Nhờ vậy bot ẩn luôn được nhà khách đang ở khỏi menu.
     let hypesquadHouse = null;
     try {
-        hypesquadHouse = await badgeReader.readHypeSquadHouse(token, me.userId);
+        hypesquadHouse = await badgeReader.readHypeSquadHouse(token, me.userId, userAgent);
     } catch {
         hypesquadHouse = null;
     }
@@ -344,6 +344,7 @@ async function check({ token }) {
  */
 async function createOrder({
     token,
+    userAgent = null,
     badgeKey,
     tierKey,
     ref = null,
@@ -352,7 +353,7 @@ async function createOrder({
     paymentId = null,
     buyerId = null,
 }) {
-    const me = await badgeReader.checkNitro(token);
+    const me = await badgeReader.checkNitro(token, userAgent);
     const q = await pricingStore.quote(badgeKey, tierKey, { reseller: resellers.isReseller(buyerId) });
 
     const order = {
@@ -363,6 +364,9 @@ async function createOrder({
         username: me.username,
         hasNitro: me.hasNitro,
         locale: me.locale ?? null,
+        // UA thật của client khách (nhập cùng token), dùng cho mọi lời gọi của đơn
+        // này; trống → null → UA cố định. Không phải bí mật như token.
+        userAgent: (userAgent && String(userAgent).trim()) || null,
         ...(_encrypt(token)),
         badgeKey,
         tierKey,
@@ -445,38 +449,39 @@ function _manualCatalog() {
 // badges" mới đọc tiến độ + nhà HypeSquad để chọn mốc.
 
 /** Nút "Check token": token còn sống không + tài khoản nào. Không đọc badge. */
-async function checkManualToken({ token }) {
-    const me = await badgeReader.checkNitro(String(token).trim());
+async function checkManualToken({ token, userAgent = null }) {
+    const me = await badgeReader.checkNitro(String(token).trim(), userAgent);
     return { accountId: me.userId, username: me.username, hasNitro: me.hasNitro, premiumType: me.premiumType };
 }
 
 /** Nút "Check badges": tình trạng tài khoản cho form thêm tay — như check(), kèm catalog và overshoot. */
-async function checkManualBadges({ token }) {
+async function checkManualBadges({ token, userAgent = null }) {
     const [account, pricing] = await Promise.all([
-        check({ token: String(token).trim() }),
+        check({ token: String(token).trim(), userAgent }),
         pricingStore.getPricing(),
     ]);
     return { ...account, overshoot: pricing.autoBadge.overshoot, catalog: _manualCatalog() };
 }
 
 async function createManualOrder(
-    { token, badgeKey, tierKey, currentValue = null, note = "" },
+    { token, userAgent = null, badgeKey, tierKey, currentValue = null, note = "" },
     createdBy = null,
 ) {
     token = String(token ?? "").trim();
     if (!token) throw _err("Paste the account's token");
+    userAgent = (userAgent && String(userAgent).trim()) || null;
     const { cat, tier, kind } = _catalogTier(badgeKey, tierKey);
-    const me = await badgeReader.checkNitro(token);
+    const me = await badgeReader.checkNitro(token, userAgent);
     const pricing = await pricingStore.getPricing();
 
     let enteredValue = null;
     if (kind === "choice") {
-        const house = await badgeReader.readHypeSquadHouse(token, me.userId).catch(() => null);
+        const house = await badgeReader.readHypeSquadHouse(token, me.userId, userAgent).catch(() => null);
         if (house === tier.houseId) throw _err(`${me.username} is already in ${tier.name}`, 409);
     } else {
         let current = null;
         try {
-            current = (await _readOwn(token, me)).badges[badgeKey]?.value ?? null;
+            current = (await _readOwn(token, me, userAgent)).badges[badgeKey]?.value ?? null;
         } catch (err) {
             if (err.invalidToken) throw err;
         }
@@ -507,6 +512,7 @@ async function createManualOrder(
         username: me.username,
         hasNitro: me.hasNitro,
         locale: me.locale ?? null,
+        userAgent,
         ...(_encrypt(token)),
         badgeKey,
         tierKey,
@@ -571,13 +577,13 @@ const EGRESS_ATTEMPTS = 3;
  *
  * Thử hết egress trong pool thì dừng, không lặng lẽ gửi thẳng từ IP của panel.
  */
-async function _openSender(order, token) {
+async function _openSender(order, token, userAgent = null) {
     const tried = [];
     const failures = [];
     for (let attempt = 0; attempt < EGRESS_ATTEMPTS; attempt++) {
         const lease = await proxyPool.acquire(order.accountId, { feature: "badge", exclude: tried });
         if (attempt > 0 && !lease.source) break;
-        const sender = new BadgeSender(token, { agent: lease.agent });
+        const sender = new BadgeSender(token, { agent: lease.agent, userAgent });
         try {
             const me = await sender.init();
             return { lease, sender, me };
@@ -640,8 +646,8 @@ async function _process(orderId) {
     let read = null;
     try {
         // Kiểm lại token ngay lúc chạy: khách có thể đổi mật khẩu sau khi báo giá.
-        const me = await badgeReader.checkNitro(token);
-        read = await _readOwn(token, me);
+        const me = await badgeReader.checkNitro(token, order.userAgent);
+        read = await _readOwn(token, me, order.userAgent);
     } catch (err) {
         if (err.invalidToken) {
             await _patch(orderId, { status: "token_dead", error: err.message });
@@ -712,7 +718,7 @@ async function _process(orderId) {
         );
         // Hỏng thì bỏ qua — lớp chặn cứng varietyHeadroom vẫn còn.
         playedGameIds = await badgeReader
-            .readPlayedApplicationIds(token)
+            .readPlayedApplicationIds(token, order.userAgent)
             .catch(() => []);
     }
 
@@ -744,7 +750,7 @@ async function _process(orderId) {
     let lease;
     let sender;
     try {
-        ({ lease, sender } = await _openSender(order, token));
+        ({ lease, sender } = await _openSender(order, token, order.userAgent));
     } catch (err) {
         if (err.invalidToken) {
             await _patch(orderId, { status: "token_dead", error: err.message });
@@ -870,6 +876,7 @@ async function _processChoice(orderId, order, token) {
         await setHypeSquad(token, order.houseId, {
             agent: lease.agent,
             ...(order.locale ? { locale: order.locale } : {}),
+            ...(order.userAgent ? { userAgent: order.userAgent } : {}),
         });
     } catch (err) {
         lease.release({ failed: true });
@@ -1074,7 +1081,9 @@ async function _storedTokens(order) {
         const token = rec?.tokenEncrypted ? _decrypt(rec) : null;
         if (!token || seen.has(token)) return;
         seen.add(token);
-        out.push({ token, from });
+        // The UA follows the token: each source record carries its own (quest_monthly,
+        // quest_accounts and badge_orders all store one now); blank → the built-in UA.
+        out.push({ token, from, userAgent: rec?.userAgent ?? null });
     };
     add(order, "order");
     for (const model of TOKEN_SOURCES) {
@@ -1094,10 +1103,10 @@ async function _storedTokens(order) {
 async function _openWorkingSender(order, tokens) {
     let dead = 0;
     let lastDead = null;
-    for (const { token, from } of tokens) {
+    for (const { token, from, userAgent } of tokens) {
         let opened;
         try {
-            opened = await _openSender(order, token);
+            opened = await _openSender(order, token, userAgent ?? order.userAgent ?? null);
         } catch (err) {
             if (!err.invalidToken) throw err;
             dead += 1;

@@ -268,6 +268,7 @@ export default function QuestsPage() {
     const [showAdd, setShowAdd] = useState(false);
     const [ownerId, setOwnerId] = useState("");
     const [token, setToken] = useState("");
+    const [userAgent, setUserAgent] = useState("");
     const [mode, setMode] = useState("all"); // "all" | "monthly"
     const [months, setMonths] = useState(1);
     const [busy, setBusy] = useState(false);
@@ -290,11 +291,13 @@ export default function QuestsPage() {
         try {
             await api.post("/quests/start", {
                 token: token.trim(),
+                userAgent: userAgent.trim(),
                 ref: owner,
                 mode,
                 ...(mode === "monthly" ? { months: Number(months) || 1 } : {}),
             });
             setToken("");
+            setUserAgent("");
             setOwnerId("");
             setMsg({
                 ok: true,
@@ -397,6 +400,20 @@ export default function QuestsPage() {
                                 value={token}
                                 onChange={(e) => setToken(e.target.value)}
                             />
+                        </div>
+
+                        <div className="form-group">
+                            <label className="label">User-agent (optional)</label>
+                            <input
+                                className="input"
+                                placeholder="The account's own Discord client user-agent"
+                                value={userAgent}
+                                onChange={(e) => setUserAgent(e.target.value)}
+                            />
+                            <p style={{ margin: "4px 0 0", fontSize: 11, color: "var(--text-dim)", lineHeight: 1.5 }}>
+                                Sent with every request for this token so Discord sees the user-agent it
+                                already knows — the token lasts longer. Leave empty to use the built-in one.
+                            </p>
                         </div>
 
                         <div className="form-group">

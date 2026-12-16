@@ -20,6 +20,17 @@ const DESKTOP_USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9236 Chrome/138.0.7204.251 Electron/37.6.0 Safari/537.36";
 const ANDROID_USER_AGENT = "Discord-Android/316011;RNA";
 
+// The user-agent to present for a token. When the owner/buyer entered the real UA of
+// the account's own Discord client with the token, Discord sees a login from a UA it
+// already knows and is far less likely to kill the token; a blank one (every older
+// stored account, or anyone who left it empty) falls back to DESKTOP_USER_AGENT. It
+// replaces the UA in BOTH the `User-Agent` header and the `browser_user_agent` field
+// of x-super-properties, which carry it too; the other super-props fields are left.
+function _desktopUA(userAgent) {
+    const ua = userAgent == null ? "" : String(userAgent).trim();
+    return ua || DESKTOP_USER_AGENT;
+}
+
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 
 function _throwIfUnauthorized(res, ctx) {
@@ -125,7 +136,7 @@ async function warmBuildNumber() {
     } catch {}
 }
 
-function _makeSuperProperties(buildNumber, isAndroid) {
+function _makeSuperProperties(buildNumber, isAndroid, userAgent = DESKTOP_USER_AGENT) {
     if (isAndroid) {
         return Buffer.from(
             JSON.stringify({
@@ -162,7 +173,7 @@ function _makeSuperProperties(buildNumber, isAndroid) {
             system_locale: "en-US",
             has_client_mods: false,
             client_launch_id: randomUUID(),
-            browser_user_agent: DESKTOP_USER_AGENT,
+            browser_user_agent: userAgent,
             browser_version: "37.6.0",
             os_sdk_version: "19045",
             client_build_number: buildNumber,
@@ -176,12 +187,15 @@ function _makeSuperProperties(buildNumber, isAndroid) {
 }
 
 class DiscordAPI {
-    constructor(token, buildNumber, httpsAgent = null) {
+    constructor(token, buildNumber, httpsAgent = null, userAgent = null) {
         this.token = token;
         this.buildNumber = buildNumber;
         // Optional egress proxy (agent VPS). Kept on the instance so the few direct
         // discordsays.com calls can reuse the same IP.
         this.httpsAgent = httpsAgent || null;
+        // The UA this account presents (see _desktopUA); kept on the instance so the
+        // discordsays.com activity calls can reuse it, and blank falls back here.
+        this.userAgent = _desktopUA(userAgent);
         this.client = axios.create({
             baseURL: API_BASE,
             timeout: 20000,
@@ -191,8 +205,8 @@ class DiscordAPI {
                 "Content-Type": "application/json",
                 Accept: "*/*",
                 "Accept-Language": "en-US,en;q=0.9",
-                "User-Agent": DESKTOP_USER_AGENT,
-                "X-Super-Properties": _makeSuperProperties(buildNumber, false),
+                "User-Agent": this.userAgent,
+                "X-Super-Properties": _makeSuperProperties(buildNumber, false, this.userAgent),
                 "X-Discord-Locale": "en-US",
                 "X-Discord-Timezone": "Asia/Ho_Chi_Minh",
                 "X-Debug-Options": "bugReporterEnabled",
@@ -296,10 +310,10 @@ function _getApplicationId(q) {
         null
     );
 }
-function _makeActivityHeaders(questId, authToken = "", activityReferrer = null) {
+function _makeActivityHeaders(questId, authToken = "", activityReferrer = null, userAgent = DESKTOP_USER_AGENT) {
     const headers = {
         "Accept-Language": "vi,en-US;q=0.9,en;q=0.8",
-        "User-Agent": DESKTOP_USER_AGENT,
+        "User-Agent": userAgent,
         Pragma: "no-cache",
         Priority: "u=1, i",
         "sec-ch-ua": '"Not)A;Brand";v="8", "Chromium";v="138"',
@@ -977,7 +991,7 @@ class QuestAutocompleter {
 
             const activityReferrer = await this._getActivityReferrer(applicationId, name);
             const discordsaysOpts = (authToken) => ({
-                headers: _makeActivityHeaders(qid, authToken, activityReferrer),
+                headers: _makeActivityHeaders(qid, authToken, activityReferrer, this.api.userAgent),
                 timeout: 20000,
                 validateStatus: () => true,
                 ...proxyCfg,
@@ -1029,11 +1043,11 @@ class QuestAutocompleter {
  *  A failure has two texts: `reason` (English) is what the panel stores and shows;
  *  `reasonVi` is what /api/external/quests answers, because arnto-auto puts that
  *  error straight into the buyer's "Kích hoạt thất bại" embed. */
-async function resolveDiscordAccount(rawToken, httpsAgent = null) {
+async function resolveDiscordAccount(rawToken, httpsAgent = null, userAgent = null) {
     const token = String(rawToken ?? "").trim();
     if (!token) return { ok: false, invalidToken: false, reason: "The token is empty.", reasonVi: "Token trống." };
     const buildNumber = await getBuildNumber();
-    const api = new DiscordAPI(token, buildNumber, httpsAgent);
+    const api = new DiscordAPI(token, buildNumber, httpsAgent, userAgent);
     try {
         const res = await api.get("/users/@me");
         if (res.status !== 200)
