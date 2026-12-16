@@ -731,6 +731,20 @@ export default function BotDetail() {
                                             <span className="mono" style={{ fontSize: 13, color: "var(--text)", textAlign: "right", wordBreak: "break-all" }}>{value}</span>
                                         </div>
                                     ))}
+                                    {/* Move and Rebuild clone this URL; Pull pulls the checkout's origin.
+                                        After a repo moves on GitHub, this brings the record in line. */}
+                                    {!isLocal && bot.repoUrl && (
+                                        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                                            <button
+                                                className="btn-ghost btn-sm"
+                                                disabled={!!busy}
+                                                title="Set the repo URL to the repo this project's checkout pulls from (its git origin)"
+                                                onClick={() => runAction('repo-url', 'repo-url/sync')}
+                                            >
+                                                {busy === 'repo-url' ? <><BtnSpinner /> Reading…</> : <><Icon name="refresh" size={14} /> Use the checkout's repo</>}
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </div>

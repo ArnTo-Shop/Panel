@@ -13,6 +13,8 @@ const staleCopies = require("../services/staleCopies");
 const customerProjects = require("../services/customerProjects");
 const customerRetire = require("../services/customerRetire");
 const restartGuard = require("../services/restartGuardService");
+const panelLog = require("../services/panelLog");
+const githubUrl = require("../utils/githubUrl");
 const { createNotification } = require("./notifications");
 
 // ─── Restart rate limiter ───────────────────────────────────────────────────
@@ -674,6 +676,50 @@ router.put("/:id", async (req, res, next) => {
         }
 
         res.json(updated);
+    } catch (err) {
+        next(err);
+    }
+});
+
+/**
+ * POST /api/bots/:id/repo-url/sync
+ * The record's repoUrl follows the checkout: the repo its origin names now.
+ *
+ * "Pull & update" pulls the checkout's origin, but Move and Rebuild from git
+ * clone bot.repoUrl. Once a repo is transferred or renamed on GitHub and the
+ * checkouts are pointed at it (2026-12-16: the owner's repos left KhaiClone
+ * for an org), the records still named the old repo — a fresh clone only
+ * worked through GitHub's redirect, which dies when that name is taken again.
+ * The panel had no way to change repoUrl for a project that is not a
+ * customer's (Repos → "Update repo URL" only knows the customer org).
+ *
+ * Only owner/name change: the URL keeps its form and SSH host alias, because
+ * the agent clones an https://github.com/… URL by turning it into git@github.com:…
+ * Anything not on GitHub is left alone. Credentials in an https origin never
+ * reach the record (githubUrl.rewrite drops them).
+ */
+router.post("/:id/repo-url/sync", async (req, res, next) => {
+    try {
+        const bot = await db.findOne("bots", { _id: req.params.id });
+        if (!bot) return res.status(404).json({ error: "Bot not found" });
+        if (!githubUrl.parse(bot.repoUrl)) {
+            return res.status(409).json({ error: "This project's repo URL is not a GitHub URL — nothing to follow" });
+        }
+
+        const { repoUrl: origin } = await executor.gitInfo(bot);
+        if (!origin) {
+            return res.status(409).json({ error: "Could not read the checkout's origin — is the node online and the folder a git repository?" });
+        }
+        const now = githubUrl.parse(origin);
+        if (!now) return res.status(409).json({ error: "The checkout's origin is not a GitHub repo — the repo URL was left as it is" });
+
+        const repoUrl = githubUrl.rewrite(bot.repoUrl, now.owner, now.name);
+        if (repoUrl === bot.repoUrl) {
+            return res.json({ message: "The repo URL already matches the checkout's origin", changed: false, repoUrl });
+        }
+        await db.findOneAndUpdate("bots", { _id: bot._id }, { repoUrl });
+        panelLog.add("owner", `Owner set the repo URL of "${bot.name}" to ${repoUrl}, its checkout's origin (was ${bot.repoUrl})`);
+        res.json({ message: `Repo URL updated to ${repoUrl}`, changed: true, repoUrl, previous: bot.repoUrl });
     } catch (err) {
         next(err);
     }
