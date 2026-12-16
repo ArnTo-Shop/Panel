@@ -5,6 +5,7 @@ import ConfirmModal from "./ConfirmModal";
 import { useData } from "../context/DataContext";
 import { Icon, StatusBadge } from "./ui";
 import { siteModeLabel } from "../utils/siteMode";
+import { CommitTag } from "./CommitInfo";
 
 const STATUS = {
     online:    { tone: "success", label: "Online" },
@@ -40,9 +41,10 @@ function Meter({ label, value, percent, color }) {
 
 /**
  * One bot or service on the Bots page. With `selectable` the whole card is a
- * checkbox for the bulk actions, and the footer buttons step aside.
+ * checkbox for the bulk actions, and the footer buttons step aside. `commit`:
+ * its entry of GET /api/bots/commits (hooks/useCommits).
  */
-export default function BotCard({ bot, onRefresh, selectable = false, selected = false, onToggleSelect }) {
+export default function BotCard({ bot, commit, onRefresh, selectable = false, selected = false, onToggleSelect }) {
     const navigate = useNavigate();
     const { tags: allTags } = useData();
     const [busy, setBusy] = useState(false);
@@ -165,8 +167,8 @@ export default function BotCard({ bot, onRefresh, selectable = false, selected =
                         </div>
                     </div>
 
-                    {/* Type, node, expiry */}
-                    {(typeLabel || bot.nodeName || msLeft !== null) && (
+                    {/* Type, node, commit, expiry */}
+                    {(typeLabel || bot.nodeName || msLeft !== null || (commit && !commit.error)) && (
                         <div className="meta-row" style={{ marginTop: 0, fontSize: 11 }}>
                             {typeLabel && <span>{typeLabel}</span>}
                             {bot.nodeName && (
@@ -174,6 +176,7 @@ export default function BotCard({ bot, onRefresh, selectable = false, selected =
                                     <Icon name="node" size={12} /> {bot.nodeName}
                                 </span>
                             )}
+                            <CommitTag commit={commit} />
                             {msLeft !== null && (
                                 <span style={{ color: isExpired ? "var(--danger)" : isExpiringSoon ? "var(--warning)" : undefined }}>
                                     <Icon name="clock" size={12} />

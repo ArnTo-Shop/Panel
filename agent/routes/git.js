@@ -2,7 +2,7 @@ const express = require("express");
 const fs = require("fs");
 const router = express.Router();
 const git = require("../services/git");
-const { resolveSafe, resolveTarget } = require("../utils/paths");
+const { resolveSafe, resolveTarget, allowedRoots, isInside } = require("../utils/paths");
 
 /**
  * POST /git/clone
@@ -99,6 +99,53 @@ router.get("/info", async (req, res, next) => {
         const botPath = resolveTarget(req.query);
         if (!fs.existsSync(botPath)) return res.status(404).json({ error: "Directory not found" });
         res.json(await git.repoInfo(botPath));
+    } catch (err) {
+        next(err);
+    }
+});
+
+const MAX_HEADS = 500;
+const HEADS_AT_ONCE = 4;
+
+/** The root a project's git may not climb above: the narrowest allowed root holding it. */
+const ceilingOf = (botPath) =>
+    allowedRoots()
+        .filter((r) => isInside(botPath, r))
+        .sort((a, b) => b.length - a.length)[0] || null;
+
+/**
+ * POST /git/heads   (1.18.0+)
+ * body: { projects: [{ id, root, dir, startedAt } | { id, absPath, startedAt }] }
+ * The commit each checkout is at and, for a process started (startedAt, ms)
+ * before HEAD last moved, the commit it still runs — services/git.js headInfo.
+ * Many projects per call: the Bots page asks each node once.
+ * → { heads: { [id]: { sha, short, subject, committedAt, changedCount, changed, running } | { error } } }
+ */
+router.post("/heads", async (req, res, next) => {
+    try {
+        const projects = req.body?.projects;
+        if (!Array.isArray(projects) || projects.length > MAX_HEADS) {
+            return res.status(400).json({ error: `projects must be a list of at most ${MAX_HEADS}` });
+        }
+        const heads = new Map();
+        const queue = projects.filter((p) => p && typeof p.id === "string" && p.id);
+        const worker = async () => {
+            for (let p = queue.shift(); p; p = queue.shift()) {
+                try {
+                    const botPath = resolveTarget(p);
+                    if (!fs.existsSync(botPath)) {
+                        heads.set(p.id, { error: "Directory not found" });
+                        continue;
+                    }
+                    const startedAt = Number(p.startedAt) || null;
+                    heads.set(p.id, await git.headInfo(botPath, { startedAt, ceiling: ceilingOf(botPath) }));
+                } catch (err) {
+                    heads.set(p.id, { error: err.message });
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: HEADS_AT_ONCE }, worker));
+        res.json({ heads: Object.fromEntries(heads) });
     } catch (err) {
         next(err);
     }

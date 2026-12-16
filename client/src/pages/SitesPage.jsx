@@ -8,6 +8,8 @@ import ConfirmModal from "../components/ConfirmModal";
 import NodeFilter, { matchNode } from "../components/NodeFilter";
 import { EmptyState, Icon, PageHeader, SearchInput, StatCard, StatusBadge } from "../components/ui";
 import { siteModeLabel } from "../utils/siteMode";
+import { CommitTag } from "../components/CommitInfo";
+import useCommits from "../hooks/useCommits";
 
 // ── Status, as on the Bots page ──────────────────────────────────────────────
 const STATUS = {
@@ -22,7 +24,7 @@ const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(3
 const CHIP = { background: "var(--bg-input)", border: "1px solid var(--border)", color: "var(--text-muted)", flexShrink: 0 };
 
 // ── SiteCard ─────────────────────────────────────────────────────────────────
-function SiteCard({ site, onRefresh }) {
+function SiteCard({ site, commit, onRefresh }) {
     const navigate = useNavigate();
     const [busy, setBusy] = useState(false);
     const [confirm, setConfirm] = useState(null);
@@ -101,6 +103,12 @@ function SiteCard({ site, onRefresh }) {
                             : wc.domain && <StatusBadge tone="danger">No SSL</StatusBadge>
                         }
                     </div>
+
+                    {commit && !commit.error && (
+                        <div className="meta-row" style={{ marginTop: 0, fontSize: 11 }}>
+                            <CommitTag commit={commit} />
+                        </div>
+                    )}
                 </div>
 
                 {/* Footer actions */}
@@ -172,6 +180,7 @@ export default function SitesPage() {
 
     // Only website projects
     const sites = allBots.filter(b => b.projectType === "website");
+    const commits = useCommits(sites, "website");
 
     const online  = sites.filter(s => s.live?.status === "online").length;
     const ssl     = sites.filter(s => s.websiteConfig?.sslEnabled).length;
@@ -252,7 +261,7 @@ export default function SitesPage() {
             {!loading && visible.length > 0 && (
                 <div className="slide-up" style={GRID}>
                     {visible.map(site => (
-                        <SiteCard key={site._id} site={site} onRefresh={fetchAll} />
+                        <SiteCard key={site._id} site={site} commit={commits[site._id]} onRefresh={fetchAll} />
                     ))}
                 </div>
             )}

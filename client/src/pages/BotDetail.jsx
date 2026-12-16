@@ -9,6 +9,7 @@ import FileEditor from '../components/FileEditor';
 import ShellTerminal from '../components/ShellTerminal';
 import NodeVersionCard from '../components/NodeVersionCard';
 import CustomerPanel from '../components/CustomerPanel';
+import { CommitRows } from '../components/CommitInfo';
 import { useData } from '../context/DataContext';
 import { Icon, Notice, PageHeader, StatCard, StatusBadge, StatusIcon, Toggle } from '../components/ui';
 import { runsApp, siteModeLabel, siteModeSummary } from '../utils/siteMode';
@@ -467,6 +468,23 @@ export default function BotDetail() {
         return () => clearInterval(interval);
     }, [id]);
 
+    // The commit it runs (components/CommitInfo.jsx). Not in the 8 s poll — it
+    // runs git on the node: read again when the process starts or stops (a new
+    // pm2 start time) and after every action on this page (a pull that left
+    // the project stopped changes the checkout but not the process).
+    const [commit, setCommit] = useState(undefined);
+    const [commitTick, setCommitTick] = useState(0);
+    const loaded = !!bot;
+    const runKey = `${bot?.live?.status ?? ""}:${bot?.live?.uptime ?? ""}`;
+    useEffect(() => {
+        if (!loaded) return undefined;
+        let alive = true;
+        api.get(`/bots/${id}/commit`)
+            .then(({ data }) => alive && setCommit(data))
+            .catch((err) => alive && setCommit({ error: err.response?.data?.error || "Could not read the commit" }));
+        return () => { alive = false; };
+    }, [id, loaded, runKey, commitTick]);
+
     const runAction = async (name, endpoint, method = 'post') => {
         setBusy(name); setActionMsg(null);
         try {
@@ -479,7 +497,7 @@ export default function BotDetail() {
             fetchBot();
         } catch (err) {
             setActionMsg({ type: 'error', text: err.response?.data?.error || `${name} failed` });
-        } finally { setBusy(null); }
+        } finally { setBusy(null); setCommitTick((t) => t + 1); }
     };
 
     // Migration target list (admin sees the node picker in Settings)
@@ -719,6 +737,14 @@ export default function BotDetail() {
                                     {[
                                         { label: 'Source',          value: isLocal ? `Local: ${bot.localPath}` : bot.repoUrl },
                                         { label: 'Branch',          value: bot.branch || 'main' },
+                                    ].map(({ label, value }) => (
+                                        <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+                                            <span style={{ fontSize: 13, fontWeight: 500, color: "var(--text-muted)", flexShrink: 0 }}>{label}</span>
+                                            <span className="mono" style={{ fontSize: 13, color: "var(--text)", textAlign: "right", wordBreak: "break-all" }}>{value}</span>
+                                        </div>
+                                    ))}
+                                    <CommitRows commit={commit} />
+                                    {[
                                         { label: 'Start command',   value: bot.startScript },
                                         { label: 'Install command', value: bot.installCommand || '—' },
                                         { label: 'Node.js',         value: bot.nodeVersion ? `v${bot.nodeVersion}` : 'System default' },

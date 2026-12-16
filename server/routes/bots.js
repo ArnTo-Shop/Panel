@@ -215,19 +215,53 @@ router.get("/domains", async (req, res, next) => {
     }
 });
 
+/** Every project — only those on the selected node in the remote-view context. */
+const botsInView = async (req) => {
+    const bots = await db.find("bots");
+    if (!req.node) return bots;
+    return bots.filter((b) => {
+        try { return nodeService.resolveNodeId(b.nodeId) === req.nodeId; } catch { return false; }
+    });
+};
+
+// A static site has no process holding code: it is served from the checkout.
+const isStaticSite = (bot) => bot.projectType === "website" && bot.websiteConfig?.mode === "static";
+
+/** When the process running this project last started (pm2 pm_uptime), or null when none runs. */
+const startedAtOf = (live) => (live?.status === "online" && live.uptime) || null;
+
+/**
+ * GET /api/bots/commits[?type=bots|website]
+ * The commit every project runs (executor.gitHeads): { [botId]: … }. Not part
+ * of GET /api/bots — that one is polled every 10 s, and this runs git in every
+ * checkout; the Bots and Sites pages read it on their own, about once a
+ * minute, each only for its own kind of project.
+ */
+router.get("/commits", async (req, res, next) => {
+    try {
+        const { type } = req.query;
+        const bots = (await botsInView(req)).filter((b) =>
+            type === "website" ? b.projectType === "website" : type === "bots" ? b.projectType !== "website" : true,
+        );
+        const withProcess = bots.filter((b) => !isStaticSite(b));
+        const resolver = await executor.getStatusResolver(withProcess);
+        const started = new Map(
+            await Promise.all(withProcess.map(async (b) => [b._id, startedAtOf(await resolver.statusFor(b))])),
+        );
+        res.json(await executor.gitHeads(bots, (b) => started.get(b._id) ?? null));
+    } catch (err) {
+        next(err);
+    }
+});
+
 /**
  * GET /api/bots
  * Returns all bots enriched with live PM2 status.
  */
 router.get("/", async (req, res, next) => {
     try {
-        let bots = await db.find("bots");
         // Remote-view context: only bots living on the selected node
-        if (req.node) {
-            bots = bots.filter((b) => {
-                try { return nodeService.resolveNodeId(b.nodeId) === req.nodeId; } catch { return false; }
-            });
-        }
+        const bots = await botsInView(req);
         // One PM2 list fetch per node (local + each agent) instead of per bot
         const resolver = await executor.getStatusResolver(bots);
         const nodes = await nodeService.getNodes();
@@ -280,6 +314,22 @@ router.get("/:id/history", async (req, res, next) => {
         const bot = await db.findOne("bots", { _id: req.params.id });
         if (!bot) return res.status(404).json({ error: "Bot not found" });
         res.json(history.botHistory(bot._id, req.query.range));
+    } catch (err) {
+        next(err);
+    }
+});
+
+/**
+ * GET /api/bots/:id/commit
+ * The commit this project runs — one entry of GET /api/bots/commits.
+ */
+router.get("/:id/commit", async (req, res, next) => {
+    try {
+        const bot = await db.findOne("bots", { _id: req.params.id });
+        if (!bot) return res.status(404).json({ error: "Bot not found" });
+        const startedAt = isStaticSite(bot) ? null : startedAtOf(await executor.getBotStatus(bot));
+        const heads = await executor.gitHeads([bot], () => startedAt);
+        res.json(heads[bot._id]);
     } catch (err) {
         next(err);
     }

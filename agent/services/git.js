@@ -132,6 +132,120 @@ const setOrigin = async (botPath, from, to) => {
     return { changed: true, url: next };
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  Which commit a project runs (2026-12-16, agent 1.18.0).
+//
+//  The checkout's HEAD is only half of it: a process keeps the code it loaded
+//  at start. Pull & Update whose install then failed, or a pull from the
+//  Terminal, leaves HEAD ahead of what is running. pm2's own versioning
+//  (vizion) cannot say either: it reads the cwd, and http-server sites run
+//  with the agent's cwd — it would report the agent's commit.
+//
+//  So the panel sends the time the process last started (pm2 pm_uptime) and
+//  HEAD's reflog says what HEAD was then: the first move after the start
+//  carries the old sha in its first column. No move since the start → it runs
+//  HEAD. No reflog (logAllRefUpdates off) → no way to tell; HEAD is reported.
+//  Reflog times are whole seconds: a move in the same second as the start
+//  counts as before it — Pull & Update with no install restarts that fast,
+//  and the restart is what runs the new code.
+//
+//  Read-only: no fetch, no lock (GIT_OPTIONAL_LOCKS=0 keeps `git status` from
+//  refreshing the index under a pull). Git may not climb above the agent's
+//  root (`ceiling`): a folder that is not a repo must not report the commit
+//  of some repo above it. LC_ALL=C keeps git's errors in English for the
+//  panel. The project's own env, like every git command inside a project.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+const ZERO_SHA = /^0+$/;
+const FIELD = "\x1f";
+const COMMIT_FORMAT = `--format=%H${FIELD}%h${FIELD}%ct${FIELD}%s`;
+const CHANGED_LISTED = 20;
+
+const readEnv = (ceiling) => ({
+    ...projectEnv(),
+    LC_ALL: "C",
+    GIT_OPTIONAL_LOCKS: "0",
+    ...(ceiling ? { GIT_CEILING_DIRECTORIES: ceiling } : {}),
+});
+
+/** `git log -1 COMMIT_FORMAT` → { sha, short, subject, committedAt } */
+const parseCommit = (out) => {
+    const [sha, short, ct, ...subject] = out.trim().split(FIELD);
+    return { sha, short, subject: subject.join(FIELD), committedAt: Number(ct) * 1000 || null };
+};
+
+/**
+ * The sha HEAD pointed at when a process started at `startedAt` (ms), when
+ * HEAD has moved since — null when it has not. A reflog line is
+ * "<old> <new> <name> <email> <unix time> <tz>\t<message>", oldest first.
+ * The file sits in the project's folder, so the sha must be a sha before git
+ * gets it as an argument (an "--output=…" there would be an option).
+ */
+const shaAtStart = (reflog, startedAt) => {
+    for (const line of reflog.split("\n")) {
+        const fields = line.split("\t")[0].trim().split(/\s+/);
+        if (fields.length < 4) continue;
+        const ts = Number(fields[fields.length - 2]);
+        if (!Number.isFinite(ts) || ts * 1000 <= startedAt) continue;
+        const [oldSha] = fields;
+        return SHA.test(oldSha) && !ZERO_SHA.test(oldSha) ? oldSha.toLowerCase() : null;
+    }
+    return null;
+};
+
+/**
+ * HEAD of the checkout at `botPath`, the tracked files changed since, and —
+ * given `startedAt` — the commit the process still runs when HEAD moved after
+ * it started. → { sha, short, subject, committedAt, changedCount, changed[], running }
+ *   | { error } when it is not a git checkout with a commit.
+ */
+const headInfo = async (botPath, { startedAt = null, ceiling = null } = {}) => {
+    const env = readEnv(ceiling);
+    const run = async (args) =>
+        (await execFileAsync("git", args, { cwd: botPath, env, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })).stdout;
+
+    let head;
+    try {
+        head = parseCommit(await run(["log", "-1", COMMIT_FORMAT]));
+    } catch (err) {
+        const first = String(err.stderr || err.message || "").trim().split("\n")[0].replace(/^fatal:\s*/, "");
+        return { error: first ? first[0].toUpperCase() + first.slice(1) : "Not a git repository" };
+    }
+
+    let changed = [];
+    try {
+        // "XY path" per file; the leading space of " M" is part of the line.
+        const out = await run(["-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=no"]);
+        changed = out.split("\n").filter((l) => l.length > 3).map((l) => l.slice(3).trim());
+    } catch {
+        /* status is extra — the commit stands without it */
+    }
+
+    let running = null;
+    if (Number.isFinite(startedAt) && startedAt > 0) {
+        try {
+            const logPath = path.resolve(botPath, (await run(["rev-parse", "--git-path", "logs/HEAD"])).trim());
+            const sha = shaAtStart(fs.readFileSync(logPath, "utf8"), startedAt);
+            if (sha && sha !== head.sha) {
+                running = await run(["log", "-1", COMMIT_FORMAT, sha, "--"])
+                    .then(parseCommit)
+                    // Gone from the object store: the sha is still the answer.
+                    .catch(() => ({ sha, short: sha.slice(0, 7), subject: null, committedAt: null }));
+            }
+        } catch {
+            /* no reflog (logAllRefUpdates off) — HEAD is all there is to tell */
+        }
+    }
+
+    return {
+        ...head,
+        changedCount: changed.length,
+        changed: changed.slice(0, CHANGED_LISTED),
+        running,
+    };
+};
+
 const cleanPackageFolder = (botPath, cmd) => {
     const cmdLower = cmd.toLowerCase().trim();
 
@@ -195,4 +309,4 @@ const installDeps = async (botPath, installCommand = undefined, nodeVersion = nu
     return stdout || stderr;
 };
 
-module.exports = { cloneRepo, pullRepo, setOrigin, installDeps, cleanPackageFolder, repoInfo, sshEnv, GITHUB_KNOWN_HOSTS };
+module.exports = { cloneRepo, pullRepo, setOrigin, installDeps, cleanPackageFolder, repoInfo, headInfo, shaAtStart, sshEnv, GITHUB_KNOWN_HOSTS };

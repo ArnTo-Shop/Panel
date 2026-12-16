@@ -12,6 +12,7 @@ import RetiredPanel from "./bots/RetiredPanel";
 import ReposPanel from "./bots/ReposPanel";
 import api from "../api/client";
 import BulkBar from "./bots/BulkBar";
+import useCommits from "../hooks/useCommits";
 
 // The Bots page also holds what used to be three pages of their own:
 // /groups and /tags are its Groups and Tags tabs (?view=groups, ?view=tags),
@@ -27,7 +28,7 @@ const DESCRIPTION = {
 const GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12 };
 
 /* ─── Group Section ───────────────────────────────────────────────── */
-function GroupSection({ label, color, bots, onRefresh, selecting, selected, onToggle, onToggleMany }) {
+function GroupSection({ label, color, bots, commits, onRefresh, selecting, selected, onToggle, onToggleMany }) {
     const [open, setOpen] = useState(true);
     const ids = bots.map(b => b._id);
     const allSelected = ids.length > 0 && ids.every(id => selected.has(id));
@@ -62,6 +63,7 @@ function GroupSection({ label, color, bots, onRefresh, selecting, selected, onTo
                         <BotCard
                             key={bot._id}
                             bot={bot}
+                            commit={commits[bot._id]}
                             onRefresh={onRefresh}
                             selectable={selecting}
                             selected={selected.has(bot._id)}
@@ -122,6 +124,7 @@ export default function Dashboard() {
 
     // Only bots and services — websites live under /sites
     const bots = useMemo(() => allBots.filter(b => b.projectType !== "website"), [allBots]);
+    const commits = useCommits(bots, "bots");
 
     const setParams = (patch) =>
         setSearchParams(prev => {
@@ -197,7 +200,7 @@ export default function Dashboard() {
         .filter(s => s.bots.length > 0);
     const ungrouped   = visible.filter(b => !b.groupId || !groupMap[b.groupId]);
     const isFiltering = search.trim() !== "" || filter !== "all" || selectedTags.length > 0 || nodeFilter !== "all";
-    const sectionProps = { onRefresh: fetchAll, selecting, selected, onToggle: toggleBot, onToggleMany: toggleMany };
+    const sectionProps = { commits, onRefresh: fetchAll, selecting, selected, onToggle: toggleBot, onToggleMany: toggleMany };
 
     const actions =
         view === "groups" ? (
@@ -334,6 +337,7 @@ export default function Dashboard() {
                                 <BotCard
                                     key={bot._id}
                                     bot={bot}
+                                    commit={commits[bot._id]}
                                     onRefresh={fetchAll}
                                     selectable={selecting}
                                     selected={selected.has(bot._id)}

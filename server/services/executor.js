@@ -277,6 +277,52 @@ const gitInfo = async (bot) => {
     }
 };
 
+/**
+ * The commit each project's checkout is at and, for a process that started
+ * before its checkout last moved (a pull whose install failed, a pull from
+ * the Terminal), the commit it still runs — agent 1.18.0+, POST /git/heads;
+ * the agent's services/git.js headInfo says how. One request per node.
+ * `startedAtOf(bot)`: when its process last started (ms), or null when no
+ * process holds the code (stopped, or a static site served from disk).
+ * → { [bot._id]: { sha, short, subject, committedAt, changedCount, changed, running } | { error } }
+ */
+const gitHeads = async (bots, startedAtOf = () => null) => {
+    const out = {};
+    const byNode = new Map();
+    for (const bot of bots) {
+        let nodeId = null;
+        try { nodeId = nodeService.resolveNodeId(bot.nodeId); } catch { /* PANEL_NODE_ID unset */ }
+        if (!nodeId) {
+            out[bot._id] = { error: "The project's node is unknown" };
+            continue;
+        }
+        if (!byNode.has(nodeId)) byNode.set(nodeId, []);
+        byNode.get(nodeId).push(bot);
+    }
+
+    await Promise.all([...byNode].map(async ([nodeId, list]) => {
+        let error;
+        try {
+            const node = await nodeService.getNode(nodeId);
+            const data = await nodeService.agentRequest(node, "post", "/git/heads", {
+                data: { projects: list.map((bot) => ({ id: String(bot._id), ...target(bot), startedAt: startedAtOf(bot) })) },
+                timeout: 60_000,
+            });
+            for (const bot of list) {
+                out[bot._id] = data.heads?.[String(bot._id)] || { error: "The agent said nothing about this project" };
+            }
+            return;
+        } catch (err) {
+            // A route the agent does not have → a bare 404 without an `error` body.
+            error = err.agentStatus === 404
+                ? "This node's agent is older than 1.18.0 — update the agent to see the commit"
+                : "The project's node did not answer";
+        }
+        for (const bot of list) out[bot._id] = { error };
+    }));
+    return out;
+};
+
 const installDeps = async (bot, installCommand) => {
     const data = await agentCall(bot, "post", "/git/install", {
         data: { ...target(bot), installCommand, nodeVersion: bot.nodeVersion || null },
@@ -564,6 +610,7 @@ module.exports = {
     pullRepo,
     installDeps,
     gitInfo,
+    gitHeads,
     setGitRemote,
     fsList,
     fsRead,
