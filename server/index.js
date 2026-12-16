@@ -291,6 +291,8 @@ const startBackgroundServices = () => {
     require("./services/customerProjects").start();
     // The customer role: everyone using the bot service has it, hourly.
     require("./services/customerRole").start();
+    // Server Check: a link ends by itself a week after it was made, hourly.
+    require("./services/serverCheckService").start();
 };
 
 /**

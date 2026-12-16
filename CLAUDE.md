@@ -431,6 +431,8 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   panel **phía server** rồi 302 về **kênh ticket**; lỗi → trang báo lỗi tiếng Việt — trình duyệt khách không bao giờ thấy domain
   panel (domain callback thì Discord bắt buộc lộ). Domain panel chỉ nằm ở env `PANEL_DOMAINS` của Vercel, không commit. Token
   lưu ở panel (mã hoá), bot không lưu gì, panel không gọi bot. Deploy: panel → arnto-link → assistant.
+  **Liên kết tự huỷ sau 7 ngày** kể từ lúc khách liên kết (2026-12-17): panel thu hồi ở Discord + xoá, như staff unlink (job
+  mỗi giờ, và `/check` gặp liên kết quá hạn thì huỷ ngay); liên kết lại = tính lại 7 ngày.
 - **WireGuard overlay:** để nguyên như hiện tại.
 
 ## 7. Kết thúc một task

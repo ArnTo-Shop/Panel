@@ -6,7 +6,8 @@
  * link (for one person, back to the ticket channel, expires, tamper-proof), the callback
  * (wrong account refused and revoked, scopes checked, token sealed), owned servers only
  * (paged, largest first, a 30 s reuse), token refresh with the new refresh token kept, a
- * grant the person removed on Discord, unlink revoking at Discord — and the three routers:
+ * grant the person removed on Discord, unlink revoking at Discord, a link ending by itself
+ * after 7 days (hourly sweep, or at the next check; linking again starts over) — and the three routers:
  * Vietnamese errors for the bot and the person linking, English on the page, settings
  * hidden from staff. Discord, the Staff and Supporters lists and the panel log are stubbed.
  * Run:  node scripts/serverCheck.test.js
@@ -65,6 +66,9 @@ const discord = {
     scope: "identify guilds",
     calls: { guilds: 0, token: 0 },
     down: false,
+    // Discord gives 7 days, the same as a link lives — a day here so refreshing
+    // can be tested inside the week.
+    expiresIn: 86400,
 };
 let issued = 0;
 const issue = (userId) => {
@@ -73,7 +77,7 @@ const issue = (userId) => {
     const refresh = `refresh${issued}`;
     discord.access.set(access, userId);
     discord.refresh.set(refresh, userId);
-    return { access_token: access, refresh_token: refresh, expires_in: 604800, scope: discord.scope, token_type: "Bearer" };
+    return { access_token: access, refresh_token: refresh, expires_in: discord.expiresIn, scope: discord.scope, token_type: "Bearer" };
 };
 const codeFor = (userId) => {
     const code = `code${++issued}`;
@@ -278,11 +282,11 @@ discord.guilds.set(KHACH, guildList);
 
     await test("an access token about to end is refreshed and the new refresh token kept", async () => {
         const before = discord.calls.token;
-        shift = 604800 * 1000; // a week later
+        shift = 86400 * 1000; // a day later
         const r = await sc.check({ actorId: LAN, userId: KHACH });
         assert.strictEqual(r.linked, true);
         assert.strictEqual(discord.calls.token, before + 1);
-        shift = 2 * 604800 * 1000; // the rotated refresh token must work again
+        shift = 2 * 86400 * 1000; // the rotated refresh token must work again
         assert.strictEqual((await sc.check({ actorId: LAN, userId: KHACH })).linked, true);
         assert.strictEqual(discord.calls.token, before + 2);
         shift = 0;
@@ -298,7 +302,7 @@ discord.guilds.set(KHACH, guildList);
     await test("the person removed the app: marked revoked, the link shown again", async () => {
         discord.refresh.clear();
         discord.access.clear();
-        shift = 3 * 604800 * 1000;
+        shift = 4 * 86400 * 1000; // past the access token, inside the week
         const r = await sc.check({ actorId: LAN, userId: KHACH, userName: "khach", channelId: CHANNEL });
         assert.strictEqual(r.linked, false);
         assert.strictEqual(r.revoked, true);
@@ -321,6 +325,81 @@ discord.guilds.set(KHACH, guildList);
         assert.strictEqual(sc.list().length, 0);
         assert.ok(logged.some((x) => /lan \(953525563878948914\) on Discord unlinked khach/.test(x.text)));
         await rejects(sc.unlinkFromBot({ actorId: LAN, userId: KHACH }), 404, "chưa liên kết");
+    });
+
+    // Also links again while already linked (the bot only posts a link to someone not linked).
+    const linkNow = async () => {
+        const state = sc._makeState({ userId: KHACH, userName: "khach", guildId: GUILD, channelId: CHANNEL });
+        await sc.callback({ code: codeFor(KHACH), state });
+        return sharedStore.raw().prepare("SELECT linked_at FROM server_links WHERE user_id = ?").get(KHACH).linked_at;
+    };
+    const DAY = 86400 * 1000;
+
+    await test("a link lives 7 days: the page and the bot see when it ends", async () => {
+        assert.strictEqual(sc.KEEP_MS, 7 * DAY);
+        const at = await linkNow();
+        assert.strictEqual(sc.list()[0].expiresAt, at + 7 * DAY);
+        shift = 6 * DAY;
+        const r = await sc.check({ actorId: LAN, userId: KHACH });
+        assert.strictEqual(r.linked, true);
+        assert.strictEqual(r.expiresAt, at + 7 * DAY);
+        assert.strictEqual(await sc.sweep(), 0);
+        shift = 0;
+    });
+
+    await test("the hourly sweep ends a link after 7 days: revoked at Discord, the row goes, logged", async () => {
+        const before = discord.revoked.length;
+        shift = 7 * DAY + 1000;
+        assert.strictEqual(await sc.sweep(), 1);
+        assert.strictEqual(discord.revoked.length, before + 1);
+        assert.strictEqual(sc.list().length, 0);
+        assert.ok(logged.some((x) => /khach \(800000000000000002\) unlinked automatically — links are kept 7 days/.test(x.text)));
+        assert.strictEqual(await sc.sweep(), 0);
+        shift = 0;
+    });
+
+    await test("a check past the week ends the link on the spot and posts a new link", async () => {
+        await linkNow();
+        const before = discord.revoked.length;
+        shift = 7 * DAY;
+        const r = await sc.check({ actorId: LAN, userId: KHACH, userName: "khach", channelId: CHANNEL });
+        assert.strictEqual(r.linked, false);
+        assert.strictEqual(r.revoked, false);
+        assert.ok(r.linkUrl.startsWith("https://discord.com/oauth2/authorize"));
+        assert.strictEqual(discord.revoked.length, before + 1);
+        assert.strictEqual(sc.list().length, 0);
+        shift = 0;
+    });
+
+    await test("the page's Check on an overdue link: ended, 410", async () => {
+        await linkNow();
+        shift = 8 * DAY;
+        const err = await rejects(sc.recheck(KHACH), 410);
+        assert.match(err.message, /kept 7 days/);
+        assert.strictEqual(sc.list().length, 0);
+        shift = 0;
+    });
+
+    await test("an access-removed link is swept too; linking again starts a new week", async () => {
+        await linkNow();
+        discord.refresh.clear();
+        discord.access.clear();
+        shift = 2 * DAY;
+        assert.strictEqual((await sc.check({ actorId: LAN, userId: KHACH })).revoked, true);
+        shift = 7 * DAY + 1000;
+        assert.strictEqual(await sc.sweep(), 1); // no token left to revoke, the row still goes
+        assert.strictEqual(sc.list().length, 0);
+        // Linked on day 0, again on day 5: the sweep on day 8 keeps the new link.
+        shift = 0;
+        await linkNow();
+        shift = 5 * DAY;
+        const again = await linkNow();
+        shift = 8 * DAY;
+        assert.strictEqual(await sc.sweep(), 0);
+        assert.strictEqual(sc.list()[0].status, "linked");
+        assert.strictEqual(sc.list()[0].expiresAt, again + 7 * DAY);
+        shift = 0;
+        await sc.unlink(KHACH, "test");
     });
 
     // ── Routes ───────────────────────────────────────────────────────────────

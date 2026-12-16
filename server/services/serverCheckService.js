@@ -3,6 +3,7 @@ const axios = require("axios");
 const sharedStore = require("./sharedStore");
 const agentCrypto = require("./agentCrypto");
 const panelLog = require("./panelLog");
+const lifecycle = require("./lifecycle");
 const staffService = require("./staffService");
 const supporterService = require("./supporterService");
 
@@ -41,6 +42,12 @@ const supporterService = require("./supporterService");
 //  Authorized Apps): the next refresh or call answers 401 / invalid_grant and
 //  the link is marked revoked — the token is dropped, the bot shows the link again.
 //
+//  A link is kept one week (the user's rule, 2026-12-17): KEEP_MS after the
+//  person linked, the panel revokes it at Discord and forgets it, as if staff
+//  had unlinked them — the next /check posts a new link. An hourly sweep does it
+//  (lifecycle-guarded), and a check that finds an overdue link ends it on the
+//  spot, so nobody is ever checked past the week. Linking again starts a new week.
+//
 //  Storage: data/shared.sqlite, table server_links (travels with a panel move).
 //  Tokens are sealed with AES-256-GCM (agentCrypto) and never leave the panel.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -54,6 +61,9 @@ const LINK_TTL_MS = 24 * 60 * 60 * 1000;
 const RECHECK_MS = 30 * 1000;
 // Refresh the access token this long before Discord says it ends.
 const REFRESH_EARLY_MS = 60 * 1000;
+// How long a link lives after the person linked (then it is unlinked by itself).
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const SWEEP_EVERY_MS = 60 * 60 * 1000;
 const SNOWFLAKE = /^\d{15,25}$/;
 const DISCORD_EPOCH = 1420070400000n;
 
@@ -332,6 +342,7 @@ const toLink = (r) =>
         avatar: r.avatar,
         status: r.token ? "linked" : "revoked",
         linkedAt: r.linked_at,
+        expiresAt: r.linked_at + KEEP_MS,
         checkedAt: r.checked_at,
         checkCount: r.check_count,
         revokedAt: r.revoked_at,
@@ -340,9 +351,53 @@ const toLink = (r) =>
 
 const row = (userId) => conn().prepare("SELECT * FROM server_links WHERE user_id = ?").get(String(userId));
 
+const overdue = (r, t = now()) => !!r && r.linked_at + KEEP_MS <= t;
+
 const list = () => conn().prepare("SELECT * FROM server_links ORDER BY COALESCE(checked_at, linked_at) DESC").all().map(toLink);
 
 const who = (r) => (r.user_tag ? `${r.user_tag} (${r.user_id})` : r.user_id);
+
+/**
+ * The week is up: Discord revokes the grant, the row goes. Deleted only if it
+ * is still the same link — someone who linked again meanwhile keeps the new one.
+ */
+const expire = async (r) => {
+    const s = rawSettings();
+    if (r.token && isConfigured(s)) {
+        let refresh = null;
+        try {
+            refresh = unseal(r.token).refresh;
+        } catch {
+            /* sealed with an old JWT_SECRET: nothing to revoke with, the row still goes */
+        }
+        await revoke(s, refresh);
+    }
+    const gone = conn().prepare("DELETE FROM server_links WHERE user_id = ? AND linked_at = ?").run(r.user_id, r.linked_at).changes;
+    if (gone) panelLog.add("notice", `Server Check: ${who(r)} unlinked automatically — links are kept ${KEEP_MS / 86_400_000} days`);
+    return gone > 0;
+};
+
+/** The person's link, or null — one past its week is ended first. */
+const current = async (userId) => {
+    const r = row(userId);
+    if (!overdue(r)) return r || null;
+    await expire(r);
+    return row(userId) || null;
+};
+
+/** Hourly: end every link older than KEEP_MS. → how many went. */
+const sweep = async () => {
+    const due = conn().prepare("SELECT * FROM server_links WHERE linked_at <= ?").all(now() - KEEP_MS);
+    let n = 0;
+    for (const r of due) if (await expire(r)) n++;
+    return n;
+};
+
+const start = () => {
+    setInterval(lifecycle.guard(() => sweep().catch((e) => console.error("[ServerCheck] Sweep failed:", e.message))), SWEEP_EVERY_MS);
+    // A panel that was down (or just moved) ends what fell due meanwhile, soon after it starts.
+    setTimeout(lifecycle.guard(() => sweep().catch((e) => console.error("[ServerCheck] Sweep failed:", e.message))), 60_000);
+};
 
 /** Discord took access away: drop the token, keep that it happened. */
 const markRevoked = (r) => {
@@ -401,10 +456,10 @@ const check = async ({ actorId, userId, userName, guildId, channelId } = {}) => 
     const id = str(userId, 25);
     if (!SNOWFLAKE.test(id)) throw httpError(400, "userId must be a Discord ID", "ID người dùng không hợp lệ.");
     const s = requireConfigured();
-    const r = row(id);
+    const r = await current(id);
     const owned = await ownedOf(r, s);
     if (owned) {
-        return { linked: true, user: { id, tag: r.user_tag }, guilds: owned.guilds, checkedAt: owned.checkedAt };
+        return { linked: true, user: { id, tag: r.user_tag }, guilds: owned.guilds, checkedAt: owned.checkedAt, expiresAt: r.linked_at + KEEP_MS };
     }
     const after = row(id);
     return { linked: false, revoked: !!after?.revoked_at, linkUrl: linkUrl(s, { userId: id, userName, guildId, channelId }) };
@@ -413,7 +468,9 @@ const check = async ({ actorId, userId, userName, guildId, channelId } = {}) => 
 /** The page's Check button — same call, always fresh. */
 const recheck = async (userId) => {
     const s = requireConfigured();
-    const r = row(userId);
+    const was = row(userId);
+    const r = await current(userId);
+    if (!r && was) throw httpError(410, `This link ended — links are kept ${KEEP_MS / 86_400_000} days`);
     if (!r) throw httpError(404, "This account is not linked");
     if (!r.token) throw httpError(409, "This person removed the app's access — they need to link again");
     const owned = await ownedOf(r, s, { force: true });
@@ -503,6 +560,9 @@ const unlinkFromBot = async ({ actorId, actorTag, userId } = {}) => {
 module.exports = {
     SCOPES,
     LINK_TTL_MS,
+    KEEP_MS,
+    start,
+    sweep,
     getSettings,
     setSettings,
     releaseOwner,

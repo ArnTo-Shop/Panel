@@ -190,7 +190,7 @@ export default function ServerCheckPage() {
         <div className="fade-in page" style={{ maxWidth: 1100, display: "flex", flexDirection: "column", gap: 18 }}>
             <PageHeader
                 title="Server Check"
-                description="People who linked their Discord account so staff and supporters can see which servers they own (/check server on ArnTo-assistant)."
+                description="People who linked their Discord account so staff and supporters can see which servers they own (/check server on ArnTo-assistant). Each link is removed automatically 7 days after it was made."
                 actions={
                     <button className="btn-ghost" onClick={load}>
                         <Icon name="refresh" /> Refresh
@@ -215,7 +215,7 @@ export default function ServerCheckPage() {
                 <>
                     <SearchInput value={query} onChange={setQuery} placeholder="Search by name or Discord ID…" style={{ maxWidth: 360 }} />
                     <div className="card" style={{ padding: 0 }}>
-                        <DataTable flush columns={["Person", "Status", "Owned servers", "Linked", "Last check", ""]}>
+                        <DataTable flush columns={["Person", "Status", "Owned servers", "Linked", "Unlinks on", "Last check", ""]}>
                             {links.map((l) => (
                                 <tr key={l.userId} style={{ opacity: l.status === "linked" ? 1 : 0.65 }}>
                                     <td style={{ minWidth: 200 }}>
@@ -244,6 +244,9 @@ export default function ServerCheckPage() {
                                         )}
                                     </td>
                                     <td style={{ fontSize: 12 }}>{fmtDate(l.linkedAt)}</td>
+                                    <td style={{ fontSize: 12 }} title="Links end by themselves 7 days after linking">
+                                        {fmtDate(l.expiresAt)}
+                                    </td>
                                     <td style={{ fontSize: 12 }}>{fmtDate(l.checkedAt)}</td>
                                     <td className="actions">
                                         {l.status === "linked" && (
