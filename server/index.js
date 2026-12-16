@@ -156,7 +156,7 @@ app.use("/api/external/resellers", apiKeyMiddleware, require("./routes/resellers
 app.use("/api/external/messages", apiKeyMiddleware, require("./routes/messages").external);
 // ArnTo-Shop lists its transcript channel for the Transcripts page (services/transcriptService.js).
 app.use("/api/external/transcripts", apiKeyMiddleware, require("./routes/transcripts").external);
-// ArnTo-Check asks which servers someone owns (services/serverCheckService.js).
+// ArnTo-assistant's /check server asks which servers someone owns (services/serverCheckService.js).
 app.use("/api/external/server-check", apiKeyMiddleware, require("./routes/serverCheck").external);
 app.use("/api/external", apiKeyMiddleware, externalRoutes);
 app.use("/api/tags", authMiddleware, tagRoutes);
@@ -199,7 +199,7 @@ app.use("/api/webhooks", pageAuth("webhooks"), require("./routes/webhooks"));
 // The supporter handbook: authored here, mirrored into a Discord channel by
 // ArnTo-assistant (reuses the Messages path; services/handbookService.js).
 app.use("/api/handbook", pageAuth("handbook"), require("./routes/handbook"));
-// Which servers a linked person owns; the bot is ArnTo-Check (services/serverCheckService.js).
+// Which servers a linked person owns; the command is on ArnTo-assistant (services/serverCheckService.js).
 app.use("/api/server-check", pageAuth("serverCheck"), require("./routes/serverCheck").panel);
 // Who else may use the panel, and which pages (owner only).
 app.use("/api/staff", authMiddleware, require("./routes/staff"));

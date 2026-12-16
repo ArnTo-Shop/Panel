@@ -7,7 +7,8 @@ import { fmtNum } from "../utils/format";
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Server Check — the people who linked their Discord account so staff and
-//  supporters can see which servers they own (/check server on ArnTo-Check).
+//  supporters can see which servers they own (/check server on ArnTo-assistant;
+//  ArnTo-Check is only the OAuth app people link to).
 //  Server: services/serverCheckService.js. Staff page "serverCheck": view =
 //  the list and Check, edit = Unlink. The OAuth settings and the bot project
 //  are the owner's alone.
@@ -64,7 +65,7 @@ function SettingsCard({ data, onSaved }) {
             <div>
                 <div style={{ fontSize: 14, fontWeight: 500 }}>Settings</div>
                 <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
-                    The ArnTo-Check application in the Discord Developer Portal. Its OAuth2 redirect must be the arnto-link callback URL, exactly as entered here. Owner only.
+                    The ArnTo-Check application in the Discord Developer Portal — only the OAuth app people link to, no bot needed. Its OAuth2 redirect must be the arnto-link callback URL, exactly as entered here. Owner only.
                 </div>
             </div>
             <div className="grid-1-mobile" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
@@ -189,7 +190,7 @@ export default function ServerCheckPage() {
         <div className="fade-in page" style={{ maxWidth: 1100, display: "flex", flexDirection: "column", gap: 18 }}>
             <PageHeader
                 title="Server Check"
-                description="People who linked their Discord account so staff and supporters can see which servers they own (/check server on ArnTo-Check)."
+                description="People who linked their Discord account so staff and supporters can see which servers they own (/check server on ArnTo-assistant)."
                 actions={
                     <button className="btn-ghost" onClick={load}>
                         <Icon name="refresh" /> Refresh

@@ -143,12 +143,11 @@ mãi: Terminal, Systems/Nodes, Panel manage, Git keys, Proxy/Proxies, Bots, Lava
 | panel (repo này) | `E:\Code\NodeJs\Discord\My_Projects\bot-panel` | panel + `agent/` + `bot-lib/` |
 | ArnTo-Auto | `E:\Code\NodeJs\Discord\ArnTo\ArnTo-Auto` | bán tự động: AutoBank QR, Auto Quest, Auto Badge, Deco Gift; nhận `quest.event`, `badge.event`, `dm.send` |
 | ArnTo-Shop | `…\ArnTo\ArnTo-Shop` | ticket, đơn `arnto_N`, /new /done, /menu, /supporter-*, /ctv-* |
-| ArnTo-assistant | `…\ArnTo\ArnTo-assistant` | decor (/decor-load), /kho /giao, /voucher, gửi Messages, DM link gift |
+| ArnTo-assistant | `…\ArnTo\ArnTo-assistant` | decor (/decor-load), /kho /giao, /voucher, /check server, gửi Messages, DM link gift |
 | ArnTo-SelfBot | `…\ArnTo\ArnTo-SelfBot` | lệnh `$` (chỉ nhận từ bot ArnTo, Staff/Supporter, chính nó) |
-| ArnTo-Check | `…\ArnTo\ArnTo-Check` | `/check server` (server một người làm chủ, OAuth `guilds`), `/check unlink`; chỉ hỏi panel |
 | decor-site | `…\My_Projects\decor-site` | site tĩnh trên Vercel, đọc snapshot `data/*.json` |
 | panel-launcher | `…\My_Projects\panel-launcher` | hàm Vercel 302 tới panel đang active (dựa vào `url` của `/api/health`) |
-| arnto-link | `…\My_Projects\arnto-link` | hàm Vercel nhận OAuth callback của ArnTo-Check, gửi code cho panel phía server, 302 về Discord |
+| arnto-link | `…\My_Projects\arnto-link` | hàm Vercel nhận OAuth callback của app ArnTo-Check (Server Check), gửi code cho panel phía server, 302 về Discord |
 
 Shop/assistant: `node_modules` là bản build Linux → không load được trên Windows (chỉ syntax-check);
 better-sqlite3 của assistant không load trên Node máy này → stub QuickDB trong harness.
@@ -418,14 +417,15 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   BANK_* của bot là **fallback** (panel sập / chưa chọn tài khoản) và vẫn là mốc "đã cấu hình" của Deco
   Gift — luôn giữ nó. AutoBank khớp tiền bằng mã CK, không theo tài khoản → đổi tài khoản chỉ đổi nơi QR
   trỏ tới; kênh log VietQR phải nhận báo có của tài khoản đó. Deploy **panel trước, Auto sau**.
-- **Server Check** (2026-12-16): bot riêng **ArnTo-Check** (User + Guild Install), `/check server user:` = các server người đó
-  **làm chủ** (OAuth `identify guilds` → `/users/@me/guilds` cờ `owner`), kết quả **công khai** trong kênh. Dùng lệnh: **staff**
-  (danh sách trang Staff) + **supporter đang hoạt động**; **không có danh sách admin riêng**. Huỷ liên kết: staff (`/check unlink`)
+- **Server Check** (2026-12-16): lệnh `/check server user:` nằm trên **ArnTo-assistant** = các server người đó **làm chủ**.
+  **ArnTo-Check** chỉ là application Discord để khách liên kết (màn Ủy quyền) — không lệnh, không vào server, không chạy bot,
+  không project trên panel; panel chỉ giữ Client ID/Secret của nó. Danh sách server lấy qua OAuth `identify guilds` →
+  `/users/@me/guilds` cờ `owner`; kết quả **công khai** trong kênh. Dùng lệnh: **staff** (danh sách trang Staff) + **supporter đang hoạt động**; **không có danh sách admin riêng**. Huỷ liên kết: staff (`/check unlink`)
   hoặc trang **Server Check** (staff page, edit); supporter chưa được vào panel. Chưa liên kết → bot ping người đó + link (ký cho
   đúng người, 24h) + nút **Thử lại** sửa tin cũ. Callback Discord đi qua **arnto-link** (Vercel, domain trung tính): gửi code cho
   panel **phía server** rồi 302 về **kênh ticket**; lỗi → trang báo lỗi tiếng Việt — trình duyệt khách không bao giờ thấy domain
   panel (domain callback thì Discord bắt buộc lộ). Domain panel chỉ nằm ở env `PANEL_DOMAINS` của Vercel, không commit. Token
-  lưu ở panel (mã hoá), bot không lưu gì, panel không gọi bot. Deploy: panel → arnto-link → bot.
+  lưu ở panel (mã hoá), bot không lưu gì, panel không gọi bot. Deploy: panel → arnto-link → assistant.
 - **WireGuard overlay:** để nguyên như hiện tại.
 
 ## 7. Kết thúc một task

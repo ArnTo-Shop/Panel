@@ -11,7 +11,7 @@ const serverCheck = require("../services/serverCheckService");
 //     PUT    /settings                 { clientId, clientSecret, redirectUri } — OWNER ONLY
 //     POST   /settings/release         let another project's key take the bot routes — OWNER ONLY
 //
-//   /api/external/server-check         ArnTo-Check (apiKeyMiddleware, owning project only).
+//   /api/external/server-check         ArnTo-assistant (apiKeyMiddleware, owning project only).
 //                                      Only the bot reads these answers: `error` is the
 //                                      Vietnamese sentence it shows (CLAUDE.md rule 29).
 //     POST   /check                    { actorId, userId, userName, guildId, channelId }

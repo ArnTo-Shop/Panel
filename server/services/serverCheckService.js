@@ -9,10 +9,12 @@ const supporterService = require("./supporterService");
 // ─────────────────────────────────────────────────────────────────────────────
 //  Server Check — which Discord servers a person owns.
 //
-//  Staff and supporters run /check server user:@someone on ArnTo-Check (a bot
-//  of its own, installable on a user account or a server). Installing an app
-//  gives it no server list, so the person being checked links their account
-//  once with OAuth2 (scopes identify + guilds); the panel keeps the refresh
+//  Staff and supporters run /check server user:@someone on ArnTo-assistant.
+//  Discord only tells who owns a server through OAuth2, so the person being
+//  checked links their account once (scopes identify + guilds) with the
+//  ArnTo-Check application — a Discord app that exists only for that consent
+//  screen: no commands, never added to a server, nothing running behind it.
+//  Its client id / secret are the settings below. The panel keeps the refresh
 //  token and asks Discord GET /users/@me/guilds — every guild there carries
 //  `owner` — whenever someone checks them again.
 //
@@ -29,7 +31,8 @@ const supporterService = require("./supporterService");
 //                    server-side and sends the person back to the ticket —
 //                    their browser never sees a panel address. Someone else's
 //                    account on the link is refused and its token revoked at once.
-//    the bot         only ever talks to the panel (/api/external/server-check);
+//    the bot         ArnTo-assistant (functions/serverCheck.js); it only ever
+//                    talks to the panel (/api/external/server-check);
 //                    the panel never calls it. The first project key that
 //                    calls owns the routes (like Supporters / Ticket menus);
 //                    the owner can release it on the page.

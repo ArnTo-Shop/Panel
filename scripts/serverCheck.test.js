@@ -46,7 +46,7 @@ stub("services/supporterService", {
 });
 const logged = [];
 stub("services/panelLog", { add: (kind, text) => logged.push({ kind, text }) });
-const bots = { "bot-check": { _id: "bot-check", name: "ArnTo-Check" } };
+const bots = { "bot-check": { _id: "bot-check", name: "ArnTo-assistant" } };
 stub("db", { findOne: async (m, q) => (m === "bots" ? bots[q._id] || null : null) });
 
 // ── Discord stub ─────────────────────────────────────────────────────────────
@@ -373,7 +373,7 @@ discord.guilds.set(KHACH, guildList);
             assert.ok(!JSON.stringify(staff.body).includes("token"));
             const owner = await req("GET", "/api/server-check");
             assert.strictEqual(owner.body.settings.clientId, CLIENT_ID);
-            assert.strictEqual(owner.body.ownerName, "ArnTo-Check");
+            assert.strictEqual(owner.body.ownerName, "ArnTo-assistant");
             assert.strictEqual((await req("PUT", "/api/server-check/settings", { clientId: CLIENT_ID }, { "x-staff": "1" })).status, 403);
             assert.strictEqual((await req("POST", "/api/server-check/settings/release", {}, { "x-staff": "1" })).status, 403);
         });
