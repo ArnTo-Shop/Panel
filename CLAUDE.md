@@ -3,7 +3,7 @@
 Claude Code tự nạp file này đầu mỗi session. **Mục 0 là luật bắt buộc**: không có ngoại lệ trừ khi
 người dùng nói rõ trong chat.
 
-> Repo `KhaiClone/panel` là **PUBLIC**. Không bao giờ ghi vào file này (hay bất kỳ file nào được commit):
+> Repo `ArnTo-Shop/Panel` là **PUBLIC**. Không bao giờ ghi vào file này (hay bất kỳ file nào được commit):
 > IP, node id, API key/token, mật khẩu, nội dung `.env`, tình trạng firewall/cổng mở. Những thứ đó nằm
 > trong file hạ tầng riêng dưới đây — nó chỉ có trên máy của chủ dự án, không nằm trong git.
 
@@ -148,6 +148,11 @@ mãi: Terminal, Systems/Nodes, Panel manage, Git keys, Proxy/Proxies, Bots, Lava
 | decor-site | `…\My_Projects\decor-site` | site tĩnh trên Vercel, đọc snapshot `data/*.json` |
 | panel-launcher | `…\My_Projects\panel-launcher` | hàm Vercel 302 tới panel đang active (dựa vào `url` của `/api/health`) |
 | arnto-link | `…\My_Projects\arnto-link` | hàm Vercel nhận OAuth callback của app ArnTo-Check (Server Check), gửi code cho panel phía server, 302 về Discord |
+
+GitHub (2026-12-16): repo của chủ (panel = `Panel`, ArnTo-*, decor-site = `Decoration-Site`, panel-launcher =
+`Panel-Launcher`) nằm trong org **`ArnTo-Shop`**; repo của khách nằm trong org **`ArnTo-Customer-Projects`** (org
+cài ở Panel Settings → Integrations). `ArnTo-Shop` từng là tên cũ của org khách — remote nào của khách còn
+`ArnTo-Shop/<repo khách>` là đang chạy nhờ redirect của GitHub.
 
 Shop/assistant: `node_modules` là bản build Linux → không load được trên Windows (chỉ syntax-check);
 better-sqlite3 của assistant không load trên Node máy này → stub QuickDB trong harness.

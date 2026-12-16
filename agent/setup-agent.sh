@@ -42,7 +42,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
 PANEL_IP="${1:?Usage: sudo bash setup-agent.sh <PANEL_IP> [AGENT_PORT] [REPO_URL]}"
 AGENT_PORT="${2:-4200}"
-REPO_URL="${3:-https://github.com/khaiclone/panel.git}"
+REPO_URL="${3:-https://github.com/ArnTo-Shop/Panel.git}"
 REPO_BRANCH="${REPO_BRANCH:-}"
 REPO_COMMIT="${REPO_COMMIT:-}"
 JOIN_URL="${JOIN_URL:-}"
