@@ -156,6 +156,8 @@ app.use("/api/external/resellers", apiKeyMiddleware, require("./routes/resellers
 app.use("/api/external/messages", apiKeyMiddleware, require("./routes/messages").external);
 // ArnTo-Shop lists its transcript channel for the Transcripts page (services/transcriptService.js).
 app.use("/api/external/transcripts", apiKeyMiddleware, require("./routes/transcripts").external);
+// ArnTo-Check asks which servers someone owns (services/serverCheckService.js).
+app.use("/api/external/server-check", apiKeyMiddleware, require("./routes/serverCheck").external);
 app.use("/api/external", apiKeyMiddleware, externalRoutes);
 app.use("/api/tags", authMiddleware, tagRoutes);
 app.use("/api/notifications", authMiddleware, notificationRoutes);
@@ -172,6 +174,8 @@ app.use("/api/transcripts", pageAuth("transcripts"), require("./routes/transcrip
 app.use("/api/decors", pageAuth("decors"), decorRoutes);
 // Public, read-only: the decor site's live data (routes/decorsPublic.js).
 app.use("/api/public/decors", require("./routes/decorsPublic"));
+// Public: arnto-link hands over Discord's one-time code for Server Check (state signed, code needs our secret).
+app.use("/api/public/server-check", require("./routes/serverCheck").public);
 app.use("/api/quests", pageAuth("quests"), questRoutes);
 app.use("/api/pricing", pageAuth("pricing"), pricingRoutes);
 app.use("/api/payment-accounts", authMiddleware, require("./routes/paymentAccounts"));
@@ -195,6 +199,8 @@ app.use("/api/webhooks", pageAuth("webhooks"), require("./routes/webhooks"));
 // The supporter handbook: authored here, mirrored into a Discord channel by
 // ArnTo-assistant (reuses the Messages path; services/handbookService.js).
 app.use("/api/handbook", pageAuth("handbook"), require("./routes/handbook"));
+// Which servers a linked person owns; the bot is ArnTo-Check (services/serverCheckService.js).
+app.use("/api/server-check", pageAuth("serverCheck"), require("./routes/serverCheck").panel);
 // Who else may use the panel, and which pages (owner only).
 app.use("/api/staff", authMiddleware, require("./routes/staff"));
 // The devices the owner account works on (services/ownerAccess.js).

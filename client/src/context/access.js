@@ -17,6 +17,7 @@ export const STAFF_PAGES = [
     { key: "messages", path: "/messages" },
     { key: "webhooks", path: "/webhooks" },
     { key: "handbook", path: "/handbook" },
+    { key: "serverCheck", path: "/server-check" },
     { key: "quests", path: "/quests" },
     { key: "badges", path: "/badges" },
     { key: "decors", path: "/decors" },

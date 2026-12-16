@@ -72,6 +72,7 @@ const PAGES = [
     { key: "messages", label: "Messages", section: "Shop" },
     { key: "webhooks", label: "Webhooks", section: "Shop" },
     { key: "handbook", label: "Handbook", section: "Shop" },
+    { key: "serverCheck", label: "Server Check", section: "Shop" },
     { key: "quests", label: "Auto Quest", section: "Auto Services" },
     { key: "badges", label: "Auto Badge", section: "Auto Services" },
     { key: "decors", label: "Decors", section: "Auto Services" },
