@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 const questService = require("../services/questService");
 const questMonthly = require("../services/questMonthly");
-const { orderArg } = require("../services/autoShopOrders");
+const { orderArg, ordersArg } = require("../services/autoShopOrders");
 
 // Mounted at /api/external/quests behind apiKeyMiddleware (PANEL_API_KEY or a
 // project key). This is how ArnTo-Auto delegates quest execution to the panel: it
@@ -73,18 +73,21 @@ router.get("/", async (req, res, next) => {
 });
 
 /**
- * POST /monthly { token, userAgent?, months, ref, webhookUrl, expiresAt?, order? } —
+ * POST /monthly { token, userAgent?, months, ref, webhookUrl, expiresAt?, order?, orders? } —
  * activate/extend a monthly plan. `userAgent` as in /start. `expiresAt` moves in a plan
  * arnto-auto had to run itself (months is then ignored; the time left until expiresAt is
- * added instead). `order` as in /start.
+ * added instead). `order` as in /start. `orders` = the payments made for a plan while
+ * arnto-auto ran it, sent with the move (autoShopOrders.ordersArg). The answer's
+ * `ordersBooked` says how many of them the shop's books now hold.
  */
 router.post("/monthly", async (req, res, next) => {
     try {
         const { token, userAgent, months, ref, webhookUrl, expiresAt } = req.body || {};
         if (!token) return res.status(400).json({ error: "token required" });
         const order = orderArg(req.body?.order);
+        const orders = ordersArg(req.body?.orders);
         res.status(201).json(
-            await questMonthly.activate({ token, userAgent: userAgent ?? null, months, ref, webhookUrl, expiresAt, order, webhookBotId: req.apiCaller?.botId ?? null }),
+            await questMonthly.activate({ token, userAgent: userAgent ?? null, months, ref, webhookUrl, expiresAt, order, orders, webhookBotId: req.apiCaller?.botId ?? null }),
         );
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.vi ?? err.message });

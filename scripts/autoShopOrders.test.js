@@ -342,6 +342,39 @@ const test = async (name, fn) => {
         assert.strictEqual(rows().length, before);
     });
 
+    await test("a plan handed over with expiresAt books the payments made while ArnTo-Auto ran it", async () => {
+        const paidAt = NOW - 2 * DAY;
+        const move = () =>
+            questMonthly.activate({
+                token: `y${ACC(11)}`,
+                ref: BUYER,
+                expiresAt: new Date(NOW + 58 * DAY).toISOString(),
+                orders: shopOrders.ordersArg([
+                    { id: "QL1", price: 50000, months: 1, paidAt },
+                    { id: "QL2", price: 90000, months: 2, paidAt: new Date(paidAt + DAY).toISOString(), reseller: true },
+                ]),
+            });
+        const res = await move();
+        assert.strictEqual(res.ordersBooked, 2);
+        assert.strictEqual(res.months, 0, "the move itself adds time, not months");
+        const [a, b] = [row("questMonthly:QL1"), row("questMonthly:QL2")];
+        assert.deepStrictEqual([a.name, a.price, a.reseller, a.orderDate, a.buyerId, a.want], ["Auto Quest Monthly: 1 month", 50000, false, paidAt, BUYER, "completed"]);
+        assert.deepStrictEqual([b.name, b.price, b.reseller, b.orderDate], ["Auto Quest Monthly: 2 months", 90000, true, paidAt + DAY]);
+        await settled();
+        assert.strictEqual(shop.get("questMonthly:QL1").status, "completed");
+        // The same move again (its answer was lost): nothing booked twice, still confirmed.
+        const count = rows().length;
+        assert.strictEqual((await move()).ordersBooked, 2);
+        assert.strictEqual(rows().length, count);
+    });
+
+    await test("a purchase with its months names them; without, the months bought as before", async () => {
+        await questMonthly.activate({ token: `z${ACC(12)}`, months: 3, ref: BUYER, order: { id: "QM3", price: 120000 } });
+        assert.strictEqual(row("questMonthly:QM3").name, "Auto Quest Monthly: 3 months");
+        await questMonthly.activate({ token: `z${ACC(12)}`, months: 1, ref: BUYER, order: shopOrders.orderArg({ id: "QM4", price: 40000, months: 1 }) });
+        assert.strictEqual(row("questMonthly:QM4").name, "Auto Quest Monthly: 1 month");
+    });
+
     console.log("badge states (badgeService._patch)");
 
     await test("forfeited → completed, refund_due → cancelled, an order by hand cancelled → cancelled", async () => {
@@ -368,6 +401,30 @@ const test = async (name, fn) => {
         assert.deepStrictEqual(shopOrders.orderArg({ id: " P1 ", price: "5000" }), { id: "P1", price: 5000, reseller: false });
         for (const bad of [{ price: 1 }, { id: "x", price: 0 }, { id: "x".repeat(65), price: 1 }, { id: "x", price: 1, reseller: "yes" }]) {
             assert.throws(() => shopOrders.orderArg(bad), (e) => e.status === 400);
+        }
+    });
+
+    await test("order months (1–120) and paidAt (ms or ISO, not in the future) are optional", async () => {
+        const at = NOW - DAY;
+        assert.deepStrictEqual(shopOrders.orderArg({ id: "P2", price: 1, months: 2, paidAt: new Date(at).toISOString() }), {
+            id: "P2",
+            price: 1,
+            reseller: false,
+            months: 2,
+            paidAt: at,
+        });
+        assert.deepStrictEqual(shopOrders.orderArg({ id: "P3", price: 1, months: null, paidAt: null }), { id: "P3", price: 1, reseller: false });
+        for (const bad of [{ months: 0 }, { months: 1.5 }, { months: 121 }, { months: "two" }, { paidAt: "soon" }, { paidAt: NOW + DAY }, { paidAt: 0 }]) {
+            assert.throws(() => shopOrders.orderArg({ id: "x", price: 1, ...bad }), (e) => e.status === 400, JSON.stringify(bad));
+        }
+    });
+
+    await test("orders: a list of at most 24 orders, missing is []", async () => {
+        assert.deepStrictEqual(shopOrders.ordersArg(undefined), []);
+        assert.deepStrictEqual(shopOrders.ordersArg([{ id: "a", price: 1 }]), [{ id: "a", price: 1, reseller: false }]);
+        const many = Array.from({ length: 25 }, (_, i) => ({ id: `o${i}`, price: 1 }));
+        for (const bad of [{ id: "a", price: 1 }, [null], [{ id: "a", price: 0 }], many]) {
+            assert.throws(() => shopOrders.ordersArg(bad), (e) => e.status === 400);
         }
     });
 

@@ -63,17 +63,53 @@ const badgeBasePrice = (pricing, badgeKey, tierKey) =>
     pricing.autoBadge.badges[badgeKey]?.tiers.find((t) => t.key === tierKey)?.price ?? null;
 
 /**
- * `order` in a body from ArnTo-Auto: { id, price, reseller? } — the payment it was
- * for. Missing → null (an older ArnTo-Auto, or not a purchase). Malformed → 400.
+ * `order` in a body from ArnTo-Auto: { id, price, reseller?, months?, paidAt? } — the
+ * payment it was for. `months` (what the buyer paid for) and `paidAt` (ms or ISO) come
+ * with the payments of a monthly plan ArnTo-Auto ran itself and hands over later
+ * (`orders` below): the hand-over is not the sale, so neither its time nor the months
+ * left at that point say what was sold. Missing → null (an older ArnTo-Auto, or not a
+ * purchase). Malformed → 400.
  */
 const orderArg = (v) => {
     if (v === undefined || v === null) return null;
     const id = typeof v?.id === "string" ? v.id.trim() : "";
     const price = Number(v?.price);
-    if (!id || id.length > 64 || !(price > 0) || (v.reseller !== undefined && typeof v.reseller !== "boolean")) {
-        throw Object.assign(new Error("order must be { id, price > 0, reseller? }"), { status: 400 });
+    const months = v?.months == null ? null : Number(v.months);
+    const paidAt = v?.paidAt == null ? null : new Date(v.paidAt).getTime();
+    if (
+        !id ||
+        id.length > 64 ||
+        !(price > 0) ||
+        (v.reseller !== undefined && typeof v.reseller !== "boolean") ||
+        (months !== null && !(Number.isInteger(months) && months >= 1 && months <= 120)) ||
+        // A few minutes of clock drift between the two hosts, never a sale in the future.
+        (paidAt !== null && !(paidAt > 0 && paidAt <= Date.now() + 5 * 60_000))
+    ) {
+        throw Object.assign(new Error("order must be { id, price > 0, reseller?, months? (1–120), paidAt? (past) }"), { status: 400 });
     }
-    return { id, price, reseller: v.reseller === true };
+    return {
+        id,
+        price,
+        reseller: v.reseller === true,
+        ...(months !== null ? { months } : {}),
+        ...(paidAt !== null ? { paidAt } : {}),
+    };
+};
+
+/**
+ * `orders` in a body from ArnTo-Auto: a list of `order` — the payments made for a
+ * monthly plan while ArnTo-Auto had to run it itself (the panel refused it at payment
+ * time: down, or Discord refused the token), sent with the plan when it is handed over.
+ * Missing → []. Not a list, too long or a bad entry → 400.
+ */
+const MAX_ORDERS = 24;
+const ordersArg = (v) => {
+    if (v === undefined || v === null) return [];
+    const bad = () => Object.assign(new Error(`orders must be a list of at most ${MAX_ORDERS} orders`), { status: 400 });
+    if (!Array.isArray(v) || v.length > MAX_ORDERS) throw bad();
+    const list = v.map(orderArg);
+    if (list.some((o) => !o)) throw bad();
+    return list;
 };
 
 // ── Storage ──────────────────────────────────────────────────────────────────
@@ -392,6 +428,7 @@ module.exports = {
     badgeName,
     badgeBasePrice,
     orderArg,
+    ordersArg,
     ready,
     open,
     settle,

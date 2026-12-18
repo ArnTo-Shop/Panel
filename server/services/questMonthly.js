@@ -166,9 +166,14 @@ function _webhook(rec, event) {
  * Each purchase is also a completed order in the shop's books (autoShopOrders):
  * `order` ({ id, price, reseller }) is ArnTo-Auto's payment; without one (added by
  * hand on /quests, or an older ArnTo-Auto) it counts months × the regular monthly
- * price. A plan handed over with expiresAt was bought before — no order.
+ * price. A plan handed over with expiresAt is no purchase itself, but it brings the
+ * payments made while ArnTo-Auto ran it (`orders`, each with its months and paidAt):
+ * those never reached the books otherwise (2026-12-19: two plans paid while Discord
+ * refused the token at the panel sat outside Orders). The shop is idempotent on the
+ * order id, so a move sent again after a lost answer books nothing twice.
+ * `ordersBooked` in the answer = how many of order/orders the books now hold.
  */
-async function activate({ token, userAgent = null, months = 1, ref, webhookUrl, webhookBotId = null, expiresAt = null, order = null, manual = false }) {
+async function activate({ token, userAgent = null, months = 1, ref, webhookUrl, webhookBotId = null, expiresAt = null, order = null, orders = [], manual = false }) {
     const untilMs = expiresAt == null ? null : new Date(expiresAt).getTime();
     if (untilMs !== null && !(untilMs > Date.now())) {
         const e = new Error("expiresAt must be a date in the future.");
@@ -213,20 +218,36 @@ async function activate({ token, userAgent = null, months = 1, ref, webhookUrl, 
     // The token just resolved, so an old token error no longer applies.
     await _setOutcome(accountId, null);
     await _told(accountId, false);
-    if (order || (untilMs === null && m > 0)) {
-        const { autoQuest } = await pricingStore.getPricing();
-        await shopOrders.open({
-            externalId: order ? `questMonthly:${order.id}` : `questMonthly:${manual ? "manual" : "auto"}:${accountId}:${now}`,
+    const paid = [...(order ? [order] : []), ...(orders || [])];
+    let ordersBooked = 0;
+    for (const o of paid) {
+        const row = await shopOrders.open({
+            externalId: `questMonthly:${o.id}`,
             source: shopOrders.SOURCE.monthly,
             buyerId: rec.ref || accountId,
-            name: shopOrders.monthlyName(Math.max(1, m)),
-            price: order ? order.price : m * autoQuest.monthlyPrice,
-            reseller: order?.reseller === true,
-            orderDate: now,
+            name: shopOrders.monthlyName(o.months ?? Math.max(1, m)),
+            price: o.price,
+            reseller: o.reseller === true,
+            // A handed-over payment keeps the day it was paid, not the day of the move.
+            orderDate: o.paidAt ?? now,
             want: "completed", // a plan is complete when paid
         });
+        if (row) ordersBooked++;
     }
-    return { accountId, username: resolved.username, monthlyExpiresAt, months: m };
+    if (!paid.length && untilMs === null && m > 0) {
+        const { autoQuest } = await pricingStore.getPricing();
+        await shopOrders.open({
+            externalId: `questMonthly:${manual ? "manual" : "auto"}:${accountId}:${now}`,
+            source: shopOrders.SOURCE.monthly,
+            buyerId: rec.ref || accountId,
+            name: shopOrders.monthlyName(m),
+            price: m * autoQuest.monthlyPrice,
+            reseller: false,
+            orderDate: now,
+            want: "completed",
+        });
+    }
+    return { accountId, username: resolved.username, monthlyExpiresAt, months: m, ordersBooked };
 }
 
 /**

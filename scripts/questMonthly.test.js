@@ -354,6 +354,28 @@ const test = async (name, fn) => {
         await assert.rejects(questMonthly.activate({ token: "moved", expiresAt: "soon" }), /must be a date in the future/);
     });
 
+    await test("the move brings the payments made meanwhile; a bad list is a 400 and changes nothing", async () => {
+        const until = (await db.findOne("quest_monthly", { accountId: "444" })).monthlyExpiresAt;
+        const bad = await post("/external/monthly", {
+            token: "moved",
+            months: 1,
+            expiresAt: new Date(Date.now() + 5 * DAY).toISOString(),
+            orders: [{ id: "L1", price: 0 }],
+        });
+        assert.strictEqual(bad.status, 400);
+        assert.strictEqual((await db.findOne("quest_monthly", { accountId: "444" })).monthlyExpiresAt, until);
+        const res = await post("/external/monthly", {
+            token: "moved",
+            months: 1,
+            ref: "200000000000000002",
+            expiresAt: new Date(Date.now() + 5 * DAY).toISOString(),
+            orders: [{ id: "L1", price: 50000, months: 1, paidAt: Date.now() - DAY }],
+        });
+        assert.strictEqual(res.status, 201);
+        assert.strictEqual(res.body.ordersBooked, 1);
+        assert.ok((await db.get("auto_shop_orders")).some((r) => r.externalId === "questMonthly:L1"));
+    });
+
     await test("without expiresAt, months still work as before", async () => {
         const before = new Date((await db.findOne("quest_monthly", { accountId: "444" })).monthlyExpiresAt).getTime();
         const res = await post("/external/monthly", { token: "moved", months: 2 });
