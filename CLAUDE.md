@@ -329,6 +329,11 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   thường — Quest lẻ + gói tháng, từng mốc Badge, từng bậc gift / tổ hợp bundle; áp cho CTV đang hoạt
   động trên trang Resellers ở cả 4 nơi (Quest, Badge, Deco Gift trên Discord, Deco Gift tạo trên web);
   để trống = giá thường. Đơn ticket vẫn theo kênh giá CTV của owner.
+- **Người làm hộ seller** (2026-12-19): seller có danh sách **Delegates** trên trang Sellers (owner only) — admin làm
+  hộ seller khi seller bận (vd người thân). Tiền delegate cộng/trừ cho supporter (`/supporter-add`, `/supporter-deduct`,
+  Adjust trên trang Supporters — chọn sẵn) tính là **seller đó nợ**; delegate tự làm đơn thì **không nhận lương** trong
+  `/done` (giống seller); lịch sử vẫn ghi delegate là người làm. Một người làm hộ đúng một seller, không là seller.
+  `/supporter-pay` giữ nguyên (trả hết một lần). Delegate KHÔNG phải seller thứ ba: đơn, doanh thu, QR vẫn theo seller.
 - **Xoá đơn shop** (2026-10-26): xoá được đơn ở **mọi trạng thái** (trừ Deco Gift — Auto quản), không báo
   khách; xoá = gỡ khỏi `orders`, `monthlyOrders` (thống kê tháng), lịch sử + `spent` của buyer,
   tin waiting-list — một hàm `deleteOrder` của Shop cho cả `/order-remove` lẫn panel (bus

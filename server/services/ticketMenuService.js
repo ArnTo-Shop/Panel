@@ -19,8 +19,10 @@ const discordBus = require("./discordBus");
 //  Storage: three internal kv documents in data/shared.sqlite, so sellers and
 //  products are first-class (each gets its own panel page) and the ticket menu
 //  is only a thin composition on top of them:
-//    - "__sellers"    [{ id, name, bank, category, active }]  — a seller's bank
-//                     account is for the upcoming per-seller payment QR;
+//    - "__sellers"    [{ id, name, bank, category, active, delegates }]  — a
+//                     seller's bank account is for the per-seller payment QR;
+//                     delegates [{ id, name }] are admins who act for the seller
+//                     while they are away (see sellerFor);
 //    - "__products"   [{ id, name, description, emoji, sellerId, suffix,
 //                     services[], enabled }]  — sellerId references a seller and
 //                     services[] the service keys the product appears in;
@@ -49,6 +51,7 @@ const SERVICE_KEY = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const CUSTOM_EMOJI = /^<a?:[A-Za-z0-9_~]{2,32}:\d{17,20}>$/;
 const UNICODE_EMOJI = /^(?=.*[^\x00-\x7f])[\p{Extended_Pictographic}\p{Emoji_Component}‍️⃣]{1,16}$/u;
 const BANK_FIELD = /^[A-Za-z0-9]+$/; // a bank code / account number — letters and digits only
+const MAX_DELEGATES = 10;
 
 const PING_VARS = ["{seller}", "{staff}", "{owner}", "{product}", "{service}", "{ticket}"];
 const defaultPing = () => "{seller} {staff} ơi! có {owner} cần **{service}** - sản phẩm **{product}** nè! Bạn vào đây nhanh nhé!";
@@ -69,13 +72,27 @@ const normalizeBank = (b) => ({
     holder: String(b?.holder ?? "").trim().slice(0, 64),
 });
 
-/** A seller's stored shape; fills bank + active so old/legacy rows read cleanly. */
+/** Delegates' stored shape: Discord IDs only, no repeats, never the seller itself. */
+const normalizeDelegates = (list, sellerId) => {
+    const seen = new Set([String(sellerId ?? "")]);
+    const out = [];
+    for (const d of Array.isArray(list) ? list : []) {
+        const id = String(d?.id ?? "").trim();
+        if (!SNOWFLAKE.test(id) || seen.has(id) || out.length >= MAX_DELEGATES) continue;
+        seen.add(id);
+        out.push({ id, name: String(d?.name ?? "").trim().slice(0, 64) });
+    }
+    return out;
+};
+
+/** A seller's stored shape; fills bank + active + delegates so old/legacy rows read cleanly. */
 const normalizeSeller = (s = {}) => ({
     id: String(s.id ?? ""),
     name: typeof s.name === "string" && s.name.trim() ? s.name.trim().slice(0, 64) : String(s.id ?? ""),
     bank: normalizeBank(s.bank),
     category: typeof s.category === "string" && SNOWFLAKE.test(s.category) ? s.category : "",
     active: s.active === undefined ? true : !!s.active,
+    delegates: normalizeDelegates(s.delegates, s.id),
 });
 
 // ── Storage ──────────────────────────────────────────────────────────────────
@@ -205,6 +222,41 @@ const bankFields = (input = {}, current = emptyBank()) => {
     };
 };
 
+/** A seller's delegates from raw input: [{ id, name }] — a bad or repeated ID is refused. */
+const delegatesOf = (list, sellerId) => {
+    if (!Array.isArray(list)) throw httpError(400, "delegates must be a list");
+    const out = [];
+    for (const d of list) {
+        const id = idOf(d?.id, "A delegate");
+        if (!id) throw httpError(400, "Every delegate needs a Discord ID");
+        if (id === sellerId) throw httpError(400, "A seller cannot be their own delegate");
+        if (out.some((x) => x.id === id)) throw httpError(400, `Delegate ${id} is listed twice`);
+        out.push({ id, name: str(d?.name, 64) });
+    }
+    if (out.length > MAX_DELEGATES) throw httpError(400, `A seller can have at most ${MAX_DELEGATES} delegates`);
+    return out;
+};
+
+/**
+ * One person acts for one seller only: a delegate is never a seller and never
+ * listed under two sellers — otherwise what they add for a supporter would be
+ * owed by whichever seller happened to come first.
+ */
+const checkDelegates = (doc) => {
+    const sellerIds = new Set(doc.sellers.map((s) => s.id));
+    const owner = new Map();
+    for (const s of doc.sellers) {
+        for (const d of s.delegates || []) {
+            if (sellerIds.has(d.id)) {
+                const other = doc.sellers.find((x) => x.id === d.id);
+                throw httpError(409, `${d.id} is a seller (${other?.name || d.id}) — a seller cannot be another seller's delegate`);
+            }
+            if (owner.has(d.id)) throw httpError(409, `${d.name || d.id} already acts for ${owner.get(d.id)} — one delegate, one seller`);
+            owner.set(d.id, s.name || s.id);
+        }
+    }
+};
+
 /** Lenient twins for imported data: a bad value is dropped, not refused. */
 const soft = (fn, fallback = "") => {
     try {
@@ -273,6 +325,21 @@ const view = (doc = load()) => ({
 });
 
 const get = () => view();
+
+/**
+ * The seller `userId` is, or acts for as a delegate; null for anyone else.
+ * The panel's Supporters page preselects it as "Owed by"; ArnTo-Shop does the
+ * same lookup on the sellers it reads (functions/ticketMenu.js sellerOf) for
+ * /supporter-add, /supporter-deduct and /done. Whether the seller is active
+ * does not matter — this is about who owes the money, not who sells.
+ */
+const sellerFor = (userId) => {
+    const id = String(userId || "");
+    if (!id) return null;
+    const { sellers } = load();
+    if (sellers.some((s) => s.id === id)) return id;
+    return sellers.find((s) => s.delegates.some((d) => d.id === id))?.id || null;
+};
 
 /** May this project's key read / change the menus? The first one to import owns them. */
 const canAccess = (botId) => {
@@ -372,34 +439,42 @@ const moveProduct = (id, position, opts) =>
 
 // ── Sellers ──────────────────────────────────────────────────────────────────
 //  First-class: id is the seller's Discord ID; name + ticket category as before,
-//  plus a bank account for the upcoming per-seller payment QR, and an active flag.
+//  plus a bank account for the per-seller payment QR, an active flag, and the
+//  delegates — admins who act for the seller (a relative running the shop while
+//  the seller is busy). What a delegate adds to / deducts from a supporter's
+//  balance is owed by that seller, and, like the seller, a delegate gets no
+//  supporter salary on /done. The ledger still records the delegate as "by".
 
-const sellerFields = (input, current = {}) => {
+const sellerFields = (input, current = {}, id = current.id) => {
     const has = (k) => input[k] !== undefined;
     return {
         name: has("name") ? str(input.name, 64) : current.name || "",
         category: has("category") ? idOf(input.category, "The seller's category") : current.category || "",
         bank: has("bank") ? bankFields(input.bank || {}, current.bank || emptyBank()) : current.bank ? normalizeBank(current.bank) : emptyBank(),
         active: has("active") ? !!input.active : current.active ?? true,
+        // Omitted = kept: the shop's /menu and older pages do not know about delegates.
+        delegates: has("delegates") ? delegatesOf(input.delegates, id) : normalizeDelegates(current.delegates, id),
     };
 };
+
+const sellerRecord = (id, f) => ({ id, name: f.name || id, bank: f.bank, category: f.category, active: f.active, delegates: f.delegates });
 
 const createSeller = (input = {}, opts) =>
     mutate((doc) => {
         const id = idOf(input.id, "The seller");
         if (!id) throw httpError(400, "The seller needs a Discord ID");
         if (doc.sellers.some((s) => s.id === id)) throw httpError(409, `A seller already uses the ID ${id}`);
-        const f = sellerFields(input);
-        const seller = { id, name: f.name || id, bank: f.bank, category: f.category, active: f.active };
+        const seller = sellerRecord(id, sellerFields(input, {}, id));
         doc.sellers.push(seller);
+        checkDelegates(doc);
         return seller;
     }, opts);
 
 const updateSeller = (id, input = {}, opts) =>
     mutate((doc) => {
         const s = findSeller(doc, id);
-        const f = sellerFields(input, s);
-        Object.assign(s, { name: f.name || s.id, bank: f.bank, category: f.category, active: f.active });
+        Object.assign(s, sellerRecord(s.id, sellerFields(input, s)));
+        checkDelegates(doc);
         return s;
     }, opts);
 
@@ -425,9 +500,9 @@ const updateSettings = ({ other, sellers } = {}, opts) =>
             };
         }
         if (sellers) {
-            // A full replace, but bank + active are kept from the existing seller
-            // when the caller omits them — a client that does not yet know about
-            // bank accounts (the old page) must not wipe them on a plain save.
+            // A full replace, but bank + active + delegates are kept from the
+            // existing seller when the caller omits them — a client that does not
+            // know about them (the old page, the shop) must not wipe them on a save.
             if (!Array.isArray(sellers)) throw httpError(400, "sellers must be a list");
             const existing = new Map(doc.sellers.map((s) => [s.id, s]));
             const seen = new Set();
@@ -436,10 +511,9 @@ const updateSettings = ({ other, sellers } = {}, opts) =>
                 if (!id) throw httpError(400, "Every seller needs a Discord ID");
                 if (seen.has(id)) throw httpError(400, `Seller ${id} is listed twice`);
                 seen.add(id);
-                const cur = existing.get(id) || {};
-                const f = sellerFields(s, cur);
-                return { id, name: f.name || id, bank: f.bank, category: f.category, active: f.active };
+                return sellerRecord(id, sellerFields(s, existing.get(id) || {}, id));
             });
+            checkDelegates(doc);
         }
     }, opts);
 
@@ -510,7 +584,7 @@ const importFrom = (owner, { services = [], legacyProducts = [], other, sellers 
             if (!doc.sellers.length) {
                 doc.sellers = (Array.isArray(sellers) ? sellers : [])
                     .filter((s) => SNOWFLAKE.test(String(s.id || "")))
-                    .map((s) => ({ id: String(s.id), name: str(s.name, 64) || String(s.id), bank: emptyBank(), category: soft(() => idOf(s.category, "")), active: true }));
+                    .map((s) => ({ id: String(s.id), name: str(s.name, 64) || String(s.id), bank: emptyBank(), category: soft(() => idOf(s.category, "")), active: true, delegates: [] }));
             }
             doc.imported = true;
             return { imported: true, services: addedServices, products: merged.size };
@@ -525,6 +599,7 @@ module.exports = {
     REFRESH,
     LIMIT,
     get,
+    sellerFor,
     canAccess,
     createService,
     updateService,

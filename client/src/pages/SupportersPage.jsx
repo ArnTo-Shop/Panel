@@ -157,8 +157,10 @@ function SupporterModal({ initial, isNew, banks, onClose, onDone }) {
     );
 }
 
-function AdjustModal({ supporter, sellers, onClose, onDone }) {
-    const [d, setD] = useState({ kind: "add", amount: "", sellerId: "", note: "" });
+// `mySellerId`: the seller the signed-in staff member is or acts for (Sellers →
+// Delegates) — preselected, like /supporter-add does on Discord; still changeable.
+function AdjustModal({ supporter, sellers, mySellerId, onClose, onDone }) {
+    const [d, setD] = useState({ kind: "add", amount: "", sellerId: sellers.some((s) => s.id === mySellerId) ? mySellerId : "", note: "" });
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const set = (patch) => setD((cur) => ({ ...cur, ...patch }));
@@ -665,7 +667,9 @@ export default function SupportersPage() {
                 <SupporterModal initial={modal.supporter ? toDraft(modal.supporter) : emptyDraft} isNew banks={banks} onClose={() => setModal(null)} onDone={done} />
             )}
             {modal?.type === "edit" && <SupporterModal initial={toDraft(modal.supporter)} banks={banks} onClose={() => setModal(null)} onDone={done} />}
-            {modal?.type === "adjust" && <AdjustModal supporter={modal.supporter} sellers={sellers} onClose={() => setModal(null)} onDone={done} />}
+            {modal?.type === "adjust" && (
+                <AdjustModal supporter={modal.supporter} sellers={sellers} mySellerId={status?.mySellerId || null} onClose={() => setModal(null)} onDone={done} />
+            )}
             {modal?.type === "pay" && <PayModal supporter={modal.supporter} sellerName={sellerName} onClose={() => setModal(null)} onDone={done} />}
             {modal?.type === "texts" && <TextsModal onClose={() => setModal(null)} onDone={done} />}
             {syncResult && <SyncModal result={syncResult} nameOf={nameOf} onClose={() => setSyncResult(null)} />}

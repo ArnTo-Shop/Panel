@@ -5,7 +5,7 @@ const ticketMenus = require("../services/ticketMenuService");
 // Supporters (services/supporterService.js), two routers:
 //
 //   /api/supporters                    the Supporters page (authMiddleware)
-//     GET    /status                   who answers on Discord, totals, the sellers
+//     GET    /status                   who answers on Discord, totals, the sellers, mySellerId
 //     GET    /banks                    VietQR's bank list (cached a day)
 //     GET    /settings                 the welcome / farewell DM texts
 //     PUT    /settings                 { welcome, farewell } ("" = the default)
@@ -60,16 +60,22 @@ const fromPanel = (req) => {
     return { via: "panel", byTag: "Owner" };
 };
 
+// `mySellerId`: the seller the signed-in staff member is, or acts for as a
+// delegate (Sellers page) — the page preselects it as "Owed by", so a delegate's
+// bonus counts as their seller's like it does with /supporter-add. The owner
+// login carries no Discord ID, so for the owner it is null (pick by hand).
 panel.get(
     "/status",
-    handle(() => {
+    handle((req) => {
         let sellers = [];
+        let mySellerId = null;
         try {
             sellers = ticketMenus.get().sellers.map((s) => ({ id: s.id, name: s.name }));
+            if (req.auth?.kind === "staff") mySellerId = ticketMenus.sellerFor(req.auth.staff?.userId);
         } catch {
             /* no ticket menus yet */
         }
-        return { ...supporters.status(), sellers };
+        return { ...supporters.status(), sellers, mySellerId };
     }),
 );
 panel.get("/banks", handle(async () => ({ banks: await bankList() })));

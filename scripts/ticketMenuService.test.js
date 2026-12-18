@@ -165,7 +165,7 @@ const IMPORT = {
         m = menus.updateSettings({ sellers: [{ id: ARNTO, name: "ArnTo", category: "" }, { id: KHAI, name: "KhaiDev" }] });
         const arnto = m.sellers.find((s) => s.id === ARNTO);
         const khai = m.sellers.find((s) => s.id === KHAI);
-        assert.deepStrictEqual(arnto, { id: ARNTO, name: "ArnTo", bank: { bankCode: "", account: "", holder: "" }, category: "", active: true });
+        assert.deepStrictEqual(arnto, { id: ARNTO, name: "ArnTo", bank: { bankCode: "", account: "", holder: "" }, category: "", active: true, delegates: [] });
         assert.deepStrictEqual(khai.bank, { bankCode: "MB", account: "0909123456", holder: "Khai" }, "bank kept, spaces dropped");
         assert.strictEqual(khai.active, false, "active kept");
     });
@@ -205,7 +205,61 @@ const IMPORT = {
         // Composed view still carries the shape ArnTo-Shop reads, sellers a superset.
         const v = menus.get();
         for (const k of ["imported", "services", "products", "other", "sellers", "updatedAt"]) assert.ok(k in v, `view has ${k}`);
-        assert.deepStrictEqual(Object.keys(v.sellers[0]).sort(), ["active", "bank", "category", "id", "name"]);
+        assert.deepStrictEqual(Object.keys(v.sellers[0]).sort(), ["active", "bank", "category", "delegates", "id", "name"]);
+    });
+
+    await test("delegates: act for one seller, kept when omitted, sellerFor resolves them", () => {
+        const HELPER = "666666666666666666";
+        const OTHER = "777777777777777777";
+        assert.strictEqual(menus.sellerFor(HELPER), null, "nobody acts for anyone yet");
+        assert.strictEqual(menus.sellerFor(ARNTO), ARNTO, "a seller is their own seller");
+        assert.strictEqual(menus.sellerFor(""), null);
+
+        throws(() => menus.updateSeller(ARNTO, { delegates: [{ id: "abc" }] }), 400);
+        throws(() => menus.updateSeller(ARNTO, { delegates: [{ id: ARNTO }] }), 400);
+        throws(() => menus.updateSeller(ARNTO, { delegates: [{ id: HELPER }, { id: HELPER }] }), 400);
+        throws(() => menus.updateSeller(ARNTO, { delegates: "nope" }), 400);
+        throws(() => menus.updateSeller(ARNTO, { delegates: Array.from({ length: 11 }, (_, i) => ({ id: `1000000000000000${String(i).padStart(2, "0")}` })) }), 400);
+        throws(() => menus.updateSeller(ARNTO, { delegates: [{ id: KHAI }] }), 409); // another seller
+
+        const before = notified.length;
+        let s = menus.updateSeller(ARNTO, { delegates: [{ id: ` ${HELPER} `, name: "  Relative  " }] });
+        assert.deepStrictEqual(s.delegates, [{ id: HELPER, name: "Relative" }]);
+        assert.strictEqual(notified.length, before + 1, "the shop re-reads (its /supporter-add uses them)");
+        assert.strictEqual(menus.sellerFor(HELPER), ARNTO);
+        assert.strictEqual(menus.sellerFor(KHAI), KHAI);
+        assert.strictEqual(menus.sellerFor(OTHER), null);
+
+        // One person, one seller; and a delegate cannot become a seller of their own.
+        throws(() => menus.updateSeller(KHAI, { delegates: [{ id: HELPER }] }), 409);
+        throws(() => menus.createSeller({ id: HELPER, name: "Helper" }), 409);
+
+        // Edits that do not mention delegates keep them: the page's other fields, and
+        // the shop's bulk replace (which knows nothing of delegates).
+        s = menus.updateSeller(ARNTO, { name: "ArnTo", active: false });
+        assert.deepStrictEqual(s.delegates, [{ id: HELPER, name: "Relative" }]);
+        const m = menus.updateSettings({ sellers: [{ id: ARNTO, name: "ArnTo" }, { id: KHAI, name: "KhaiDev" }] });
+        assert.deepStrictEqual(m.sellers.find((x) => x.id === ARNTO).delegates, [{ id: HELPER, name: "Relative" }]);
+        assert.strictEqual(menus.sellerFor(HELPER), ARNTO, "an inactive seller's delegate still acts for them");
+        throws(() => menus.updateSettings({ sellers: [{ id: ARNTO, delegates: [{ id: OTHER }] }, { id: KHAI, delegates: [{ id: OTHER }] }] }), 409);
+
+        // The external view (what the shop reads) carries them.
+        assert.deepStrictEqual(menus.get().sellers.find((x) => x.id === ARNTO).delegates, [{ id: HELPER, name: "Relative" }]);
+
+        // Removing them ends it at once.
+        s = menus.updateSeller(ARNTO, { delegates: [], active: true });
+        assert.deepStrictEqual(s.delegates, []);
+        assert.strictEqual(menus.sellerFor(HELPER), null);
+    });
+
+    await test("delegates: a bad stored row reads cleanly", () => {
+        const raw = sharedStore.raw();
+        const rows = JSON.parse(raw.prepare("SELECT value FROM kv WHERE name = '__sellers'").get().value);
+        rows.find((x) => x.id === KHAI).delegates = [{ id: "bad" }, { id: KHAI }, { id: "888888888888888888" }, { id: "888888888888888888", name: "dup" }, null];
+        raw.prepare("UPDATE kv SET value = ? WHERE name = '__sellers'").run(JSON.stringify(rows));
+        assert.deepStrictEqual(menus.get().sellers.find((x) => x.id === KHAI).delegates, [{ id: "888888888888888888", name: "" }]);
+        assert.strictEqual(menus.sellerFor("888888888888888888"), KHAI);
+        menus.updateSeller(KHAI, { delegates: [] });
     });
 
     await test("routes: the page sees the owner's name; another project's key is refused", async () => {

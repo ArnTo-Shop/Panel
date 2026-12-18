@@ -250,6 +250,43 @@ const discord = { via: "discord", byId: ARNTO, byTag: "arnto" };
         assert.strictEqual(entry.via, "panel");
     });
 
+    await test("page status: mySellerId = the seller a staff member is or acts for (Sellers → Delegates)", async () => {
+        const http = require("http");
+        const express = require("express");
+        const menus = require("../server/services/ticketMenuService");
+        const RELATIVE = "999999999999999999";
+        menus.createSeller({ id: ARNTO, name: "ArnTo", delegates: [{ id: RELATIVE, name: "Relative" }] });
+        menus.createSeller({ id: KHAIDEV, name: "KhaiDev" });
+
+        const app = express();
+        app.use((req, res, next) => {
+            const who = req.headers["x-who"];
+            req.auth = who === "owner" ? { kind: "owner" } : { kind: "staff", staff: { userId: who, userTag: who } };
+            next();
+        });
+        app.use("/s", require("../server/routes/supporters").panel);
+        const server = app.listen(0);
+        const get = (who) =>
+            new Promise((resolve, reject) => {
+                http.get(`http://127.0.0.1:${server.address().port}/s/status`, { agent: false, headers: { "x-who": who } }, (res) => {
+                    let data = "";
+                    res.on("data", (c) => (data += c));
+                    res.on("end", () => resolve(JSON.parse(data)));
+                }).on("error", reject);
+            });
+        try {
+            const relative = await get(RELATIVE);
+            assert.strictEqual(relative.mySellerId, ARNTO, "the delegate gets ArnTo preselected");
+            assert.deepStrictEqual(relative.sellers, [{ id: ARNTO, name: "ArnTo" }, { id: KHAIDEV, name: "KhaiDev" }], "no bank / delegates leak to the staff page");
+            assert.strictEqual((await get(ARNTO)).mySellerId, ARNTO);
+            assert.strictEqual((await get(NGHI)).mySellerId, null, "a plain staff member picks by hand");
+            assert.strictEqual((await get("owner")).mySellerId, null, "the owner login has no Discord ID");
+        } finally {
+            server.closeAllConnections();
+            await new Promise((r) => server.close(r));
+        }
+    });
+
     sharedStore.close?.();
     fs.rmSync(TMP, { recursive: true, force: true });
     console.log(failures ? `\n${failures} failed` : "\nall passed");

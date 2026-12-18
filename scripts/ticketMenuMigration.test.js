@@ -80,12 +80,12 @@ const test = (name, fn) => {
         assert.deepStrictEqual(view.other, OLD.other);
     });
 
-    test("sellers keep id/name/category/order, gain empty bank + active", () => {
+    test("sellers keep id/name/category/order, gain empty bank + active + delegates", () => {
         assert.deepStrictEqual(
             view.sellers,
             [
-                { id: KHAI, name: "KhaiDev", bank: { bankCode: "", account: "", holder: "" }, category: "1349719715500523581", active: true },
-                { id: ARNTO, name: "ArnTo", bank: { bankCode: "", account: "", holder: "" }, category: "1349719466686287924", active: true },
+                { id: KHAI, name: "KhaiDev", bank: { bankCode: "", account: "", holder: "" }, category: "1349719715500523581", active: true, delegates: [] },
+                { id: ARNTO, name: "ArnTo", bank: { bankCode: "", account: "", holder: "" }, category: "1349719466686287924", active: true, delegates: [] },
             ],
         );
     });
