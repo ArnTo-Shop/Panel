@@ -37,6 +37,7 @@ let ready = false;
 let lastError = null;
 let worker = null;
 let replyWorker = null;
+let pruner = null;
 
 const configured = () => !!(process.env.PANEL_DISCORD_TOKEN && process.env.PANEL_BUS_CHANNEL_ID);
 const channelId = () => process.env.PANEL_BUS_CHANNEL_ID || null;
@@ -395,6 +396,25 @@ const catchUpReplies = async () => {
     }
 };
 
+/**
+ * An answered command (done or failed) stays in the outbox for a week after its
+ * last change, then goes. Until 2026-12-19 nothing ever went: in under three
+ * months 4,600 rows made `bus` 17.6 MB of shared.sqlite's 23.5 MB, most of it
+ * the answers of webhook.list and message.targets (~100 KB each).
+ * A week is far past everything that reads a row back: replies are caught up
+ * for 3 days, and the services that settle a late answer from the outbox
+ * (stock deliveries and voucher DMs every minute, the Messages Sent list kept
+ * 3 days) have taken it long before. The first run is an hour after start, so a
+ * panel back from a long stop settles first. Queued and sent rows are never
+ * dropped here: catchUpReplies fails them after 3 days, and the week starts then.
+ * Freed space is reused inside the file (it does not shrink on disk); a backup
+ * is a VACUUM INTO, so backups are small at once.
+ */
+const KEEP_ANSWERED_MS = 7 * 86_400_000;
+const PRUNE_EVERY_MS = 60 * 60_000;
+const prune = (now = Date.now()) =>
+    table().prepare("DELETE FROM bus WHERE status IN ('done', 'failed') AND updated_at < ?").run(now - KEEP_ANSWERED_MS).changes;
+
 // ── The bot's own messages with buttons ──────────────────────────────────────
 // Outside the bus: messages the panel's bot posts for a person to click (the
 // owner's sign-in approvals, services/ownerAccess.js). A click comes back as an
@@ -494,6 +514,17 @@ const start = async () => {
     });
     worker = setInterval(() => pump().catch(() => {}), SEND_EVERY_MS);
     replyWorker = setInterval(() => catchUpReplies().catch(() => {}), 5 * 60 * 1000);
+    pruner = setInterval(
+        lifecycle.guard(() => {
+            try {
+                const n = prune();
+                if (n) console.log(`[Bus] Dropped ${n} answered command(s) older than ${KEEP_ANSWERED_MS / 86_400_000} days from the outbox`);
+            } catch (err) {
+                console.warn(`[Bus] Could not prune the outbox: ${err.message}`);
+            }
+        }),
+        PRUNE_EVERY_MS,
+    );
     await client.login(process.env.PANEL_DISCORD_TOKEN).catch((err) => {
         lastError = err.message;
         console.error(`[Bus] Discord login failed: ${err.message}`);
@@ -505,8 +536,10 @@ const stop = async () => {
     ready = false;
     if (worker) clearInterval(worker);
     if (replyWorker) clearInterval(replyWorker);
+    if (pruner) clearInterval(pruner);
     worker = null;
     replyWorker = null;
+    pruner = null;
     if (client) await client.destroy().catch(() => {});
     client = null;
 };
@@ -560,6 +593,7 @@ const status = () => {
         channelId: channelId(),
         error: lastError,
         counts,
+        keepDays: KEEP_ANSWERED_MS / 86_400_000,
     };
 };
 
@@ -604,6 +638,8 @@ module.exports = {
     status,
     recent,
     get,
+    prune,
+    KEEP_ANSWERED_MS,
     panelBotId,
     channelId,
     recordHello,

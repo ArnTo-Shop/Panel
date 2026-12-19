@@ -276,6 +276,7 @@ function SharedDataSection() {
                     <span style={{ color: "var(--warning)" }}><StatusIcon tone="warning" /> not connected{bus.error ? ` — ${bus.error}` : ""}</span>
                 )}
                 {Object.entries(bus.counts || {}).map(([k, n]) => <span key={k} style={{ color: "var(--text-dim)" }}>{k}: {n}</span>)}
+                {bus.configured && bus.keepDays ? <span style={{ color: "var(--text-dim)" }}>· answered commands are kept {bus.keepDays} days</span> : null}
             </div>
 
             {capabilities.length > 0 && (
