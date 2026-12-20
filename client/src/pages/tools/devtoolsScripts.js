@@ -49,7 +49,7 @@ export const DEVTOOLS_SCRIPTS = [
 export const scriptById = (id) => DEVTOOLS_SCRIPTS.find((s) => s.id === id) || null;
 
 // Shared browser/Electron Console preamble: token auto-detection (webpack +
-// iframe localStorage + prompt fallback), super-properties and timezone headers.
+// localStorage + prompt fallback), super-properties and timezone headers.
 function sharedPreamble(token = "") {
     const tokenLiteral = JSON.stringify(String(token || "").trim());
     return `    const TOKEN = ${tokenLiteral};
@@ -69,29 +69,52 @@ function sharedPreamble(token = "") {
 
     function getToken() {
         if (TOKEN) return TOKEN;
+        let token = null;
+
         try {
-            let req;
-            window.webpackChunkdiscord_app.push([[Symbol()], {}, (e) => { req = e; }]);
-            window.webpackChunkdiscord_app.pop();
-            for (const mod of Object.values(req.c)) {
-                const exp = mod?.exports;
-                if (!exp) continue;
-                for (const val of [exp, exp.default, exp.A, exp.Z, ...Object.values(exp)]) {
-                    if (val && typeof val.getToken === "function") {
-                        const t = val.getToken();
-                        if (typeof t === "string" && t.length > 20) return t;
-                    }
+            window.webpackChunkdiscord_app?.push([[Symbol()], {}, (o) => {
+                const cache = o?.c;
+                if (!cache || typeof cache !== "object") return;
+
+                for (const mod of Object.values(cache)) {
+                    try {
+                        const exportsObj = mod?.exports;
+                        if (!exportsObj || exportsObj === window || typeof exportsObj !== "object") continue;
+
+                        if (typeof exportsObj.getToken === "function") {
+                            token = exportsObj.getToken();
+                            if (token) break;
+                        }
+
+                        for (const key of Object.keys(exportsObj)) {
+                            const val = exportsObj[key];
+                            if (
+                                val &&
+                                typeof val === "object" &&
+                                typeof val.getToken === "function" &&
+                                val[Symbol.toStringTag] !== "IntlMessagesProxy"
+                            ) {
+                                token = val.getToken();
+                                if (token) break;
+                            }
+                        }
+                        if (token) break;
+                    } catch {}
                 }
-            }
-        } catch {}
-        try {
-            const f = document.createElement("iframe");
-            document.body.appendChild(f);
-            const raw = f.contentWindow.localStorage.getItem("token");
-            f.remove();
-            if (raw) return JSON.parse(raw);
-        } catch {}
-        return prompt("Could not auto-detect Discord token. Paste your token:")?.trim() || null;
+            }]);
+            window.webpackChunkdiscord_app?.pop();
+        } catch (err) {
+            console.warn("Webpack lookup error:", err);
+        }
+
+        if (!token) {
+            try {
+                const raw = localStorage.getItem("token");
+                if (raw) token = raw.replace(/^"+|"+$/g, "").replace(/^'+|'+$/g, "");
+            } catch {}
+        }
+
+        return token || prompt("Could not auto-detect Discord token. Paste your token:")?.trim() || null;
     }
 
     const token = getToken();
