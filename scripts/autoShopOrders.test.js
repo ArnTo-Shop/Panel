@@ -100,6 +100,10 @@ class QuestAutocompleter {
         return q;
     }
     async enrollSelected() {}
+    // Every type allowed: the owner's switch (questEngine taskAllowed) is not what this checks.
+    taskAllowed() {
+        return true;
+    }
     async processQuest(q) {
         if (this.api.token.startsWith("dying")) throw Object.assign(new Error("HTTP 401"), { invalidToken: true });
         q.done = true;
