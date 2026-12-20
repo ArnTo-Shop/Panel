@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { Outlet, NavLink, Link, useNavigate, useLocation } from "react-router-dom";
 import { useAuth, usePageAccess } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
-import { pageForPath } from "../context/access";
+import { pageForPath, ROLE_LABELS } from "../context/access";
 import { toolById } from "../pages/tools/registry";
 import Icon from "./ui/Icon";
 
@@ -40,6 +40,7 @@ const I = {
     bell:       <Icon name="bell" />,
     terminal:   <Icon name="terminal" />,
     tools:      <Icon name="wrench" />,
+    me:         <Icon name="user" />,
     logout:     <Icon name="logout" size={15} />,
     chevronL:   <Icon name="chevronLeft" />,
     menu:       <Icon name="menu" size={22} />,
@@ -107,12 +108,13 @@ const NAV_SECTIONS = [
         ],
     },
     {
-        // Small features live behind this one entry (pages/tools/registry.js),
-        // so adding one never grows the sidebar. Open to everyone signed in,
-        // staff included (context/access.js OPEN_PAGES).
+        // Small features live behind Tools (pages/tools/registry.js), so adding
+        // one never grows the sidebar. Both open to everyone signed in
+        // (context/access.js OPEN_PAGES); User information is the landing page.
         id: "extras",
         label: "Extras",
         items: [
+            { to: "/me", label: "User information", icon: I.me },
             { to: "/tools", label: "Tools", icon: I.tools },
         ],
     },
@@ -336,7 +338,7 @@ export default function Layout() {
                         <>
                             <div style={{ flex: 1, overflow: "hidden", lineHeight: 1.3 }}>
                                 <p style={{ fontSize: 13, fontWeight: 500, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", margin: 0 }}>{user?.username}</p>
-                                <p style={{ fontSize: 11, color: "var(--text-dim)", margin: 0 }}>{isOwner ? "Admin" : "Staff"}</p>
+                                <p style={{ fontSize: 11, color: "var(--text-dim)", margin: 0 }}>{ROLE_LABELS[user?.role] || ""}</p>
                             </div>
                             <button onClick={handleLogout} title="Log out" className="btn-ghost" style={{ padding: 6, border: "none", color: "var(--text-dim)" }}>
                                 {I.logout}

@@ -1,6 +1,7 @@
 const express = require("express");
 const db = require("../db");
 const forms = require("../services/formService");
+const { grantAuth } = require("../middleware/auth");
 
 // Forms (services/formService.js):
 //   /api/forms           the Forms page (pageAuth("forms"))
@@ -47,10 +48,8 @@ panel.post("/items", handle((req) => forms.createForm(req.body || {})));
 panel.put("/items/:key", handle((req) => forms.updateForm(req.params.key, req.body || {})));
 panel.delete("/items/:key", handle((req) => forms.deleteForm(req.params.key)));
 panel.post("/items/:key/move", handle((req) => forms.moveForm(req.params.key, req.body?.position)));
-panel.put("/settings", (req, res, next) => {
-    if (req.auth?.kind !== "owner") return res.status(403).json({ error: "Only the owner can change the form settings" });
-    next();
-});
-panel.put("/settings", handle((req) => forms.updateSettings(req.body || {})));
+// Who may read the answers and how long they are kept: the "Form settings"
+// grant on top of Edit (Panel Settings → Access), not every editor of the page.
+panel.put("/settings", grantAuth("forms.settings", "change the form settings"), handle((req) => forms.updateSettings(req.body || {})));
 
 module.exports = { panel, external };

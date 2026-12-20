@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Checks for deleting a shop order from the panel (server/services/orderService.js
- * deleteOrder + DELETE /api/shop/orders/:orderId): any status, owner only; the
+ * deleteOrder + DELETE /api/shop/orders/:orderId): any status, Delete orders grant (owner only by default); the
  * shop does it over the stubbed Discord bus (order.delete) because it holds the
  * monthly statistics, the buyer's history and the waiting-list message; Deco Gift
  * orders, unknown orders and a shop that has not announced the command are
@@ -125,7 +125,7 @@ const ids = () => sharedStore.run("orders", "get").map((o) => o.orderId);
 
     console.log("route");
 
-    await test("DELETE /api/shop/orders/:id is the owner's alone", async () => {
+    await test("DELETE /api/shop/orders/:id takes the Delete orders grant — the owner's alone by default", async () => {
         let auth = null;
         const app = express();
         app.use(express.json());
@@ -145,10 +145,14 @@ const ids = () => sharedStore.run("orders", "get").map((o) => o.orderId);
             });
         try {
             const before = bus.requests.length;
-            auth = { kind: "staff", staff: { userId: "953525563878948914", perms: { orders: "edit" } } };
+            // Orders at Edit is not enough (an admin, by default)…
+            auth = { kind: "staff", staff: { userId: "953525563878948914", role: "admin", perms: { orders: "edit" }, grants: ["orders.revenue"] } };
             const staff = await del("arnto_5");
             assert.strictEqual(staff.status, 403);
-            assert.strictEqual(staff.body.error, "Only the owner can delete orders");
+            assert.strictEqual(staff.body.error, "You may not delete orders");
+            // …nor the grant with Orders only at View.
+            auth = { kind: "staff", staff: { userId: "953525563878948914", role: "staff", perms: { orders: "view" }, grants: ["orders.delete"] } };
+            assert.strictEqual((await del("arnto_5")).status, 403);
             assert.strictEqual(bus.requests.length, before);
             assert.ok(ids().includes("arnto_5"));
 

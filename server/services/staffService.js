@@ -5,25 +5,34 @@ const sharedStore = require("./sharedStore");
 const agentCrypto = require("./agentCrypto");
 const lifecycle = require("./lifecycle");
 const panelLog = require("./panelLog");
+const accessRoles = require("./accessRoles");
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Staff access — people the owner lets into some pages of the panel.
+//  Panel access for everyone but the owner — admins, staff and supporters.
 //
-//  Staff have no panel password, so there is nothing to hand to a friend: they
+//  They have no panel password, so there is nothing to hand to a friend: they
 //  sign in with their own Discord account (OAuth2, scopes identify +
 //  guilds.members.read). To let someone else in they would have to give away
 //  that whole Discord account.
 //
-//    who            the owner adds each Discord user by hand. Holding the Staff
-//                   role in the shop's server is REQUIRED but not enough; the
-//                   panel never gives or takes that role, it only checks it —
-//                   at login and every ROLE_CHECK_MS while signed in. Losing it
-//                   ends the session; the entry stays, so getting the role
-//                   back is enough to sign in again.
-//    what           per page: "view" (GET) or "edit" (everything). PAGES is the
-//                   whole list; every other route is the owner's alone
-//                   (middleware/auth.js — deny by default). GRANTS are the
-//                   parts of a page held back unless ticked (Orders revenue).
+//    who            admins and staff: the owner adds each Discord user by hand,
+//                   with their role (the `staff` table). Staff must hold the
+//                   Staff role in the shop's server — REQUIRED but not enough;
+//                   the panel never gives or takes it, it only checks it, at
+//                   login and every ROLE_CHECK_MS while signed in (losing it
+//                   ends the session; getting it back is enough to sign in
+//                   again). Admins need no Discord role.
+//                   Supporters: every ACTIVE supporter of the Supporters page,
+//                   by themselves (user, 2026-12-20) — while still in the
+//                   shop's server. Leaving the list ends their session. Someone
+//                   in both lists is what the `staff` table says.
+//    what           their ROLE's pages (services/accessRoles.js — the owner
+//                   edits each role on Panel Settings → Access): per page
+//                   "view" (GET) or "edit" (everything), plus GRANTS (parts of
+//                   a page held back unless ticked). Every other route is the
+//                   owner's alone (middleware/auth.js — deny by default).
+//                   `perms` / `grants` on a person are their role's, worked out
+//                   on each read: a role change counts on the very next request.
 //    one at a time  a new login ends the user's other sessions, so two people
 //                   sharing one account keep throwing each other out. Every
 //                   sign-in (flagged when the device is new), sign-out and
@@ -56,49 +65,9 @@ const SCOPES = "identify guilds.members.read";
 const DEFAULT_GUILD_ID = "1103736775815471257";
 const DEFAULT_ROLE_ID = "1134354122867482716";
 
-/** The pages staff can be given. Keys are what routes and the client use. */
-const PAGES = [
-    { key: "orders", label: "Orders", section: "Shop" },
-    { key: "buyers", label: "Buyers", section: "Shop" },
-    { key: "transcripts", label: "Transcripts", section: "Shop" },
-    { key: "stock", label: "Stock", section: "Shop" },
-    { key: "vouchers", label: "Vouchers", section: "Shop" },
-    { key: "ticketMenus", label: "Ticket Menus", section: "Shop" },
-    { key: "products", label: "Products", section: "Shop" },
-    { key: "forms", label: "Forms", section: "Shop" },
-    { key: "deliveries", label: "Deliveries", section: "Shop" },
-    { key: "supporters", label: "Supporters", section: "Shop" },
-    { key: "resellers", label: "Resellers", section: "Shop" },
-    { key: "messages", label: "Messages", section: "Shop" },
-    { key: "webhooks", label: "Webhooks", section: "Shop" },
-    { key: "handbook", label: "Handbook", section: "Shop" },
-    { key: "serverCheck", label: "Server Check", section: "Shop" },
-    { key: "quests", label: "Auto Quest", section: "Auto Services" },
-    { key: "badges", label: "Auto Badge", section: "Auto Services" },
-    { key: "decors", label: "Decors", section: "Auto Services" },
-    { key: "pricing", label: "Pricing", section: "Auto Services" },
-];
-const PAGE_KEYS = new Set(PAGES.map((p) => p.key));
-const LEVELS = new Set(["view", "edit"]);
-
-/**
- * Pages every signed-in user has — staff with no page at all included — so
- * there is nothing to give: not in PAGES, never in perms. Mounted with
- * signedInAuth (middleware/auth.js); the client lists them in
- * context/access.js OPEN_PAGES. Tools: open to everyone (user, 2026-12-20).
- */
-const OPEN_PAGES = [{ key: "tools", label: "Tools" }];
-
-/**
- * Parts of a page shown only to the people the owner ticks, on top of its
- * view/edit level — worth nothing without the page itself. Orders is why: staff
- * need the page to run orders, but its totals are the shop's income.
- */
-const GRANTS = [
-    // Also what each buyer spent on the Buyers page (routes/buyers.js) — the same income.
-    { key: "orders.revenue", page: "orders", label: "See revenue", hint: "The revenue totals, overall and per seller, and what each buyer spent (Buyers)" },
-];
-const GRANT_PAGE = Object.fromEntries(GRANTS.map((g) => [g.key, g.page]));
+// What each role may do lives in services/accessRoles.js; these names stay
+// here too, for the code that always read them from this file.
+const { PAGES, OPEN_PAGES, GRANTS, GRANT_BY_KEY, MEMBER_ROLES, PAGE_LABEL } = accessRoles;
 
 /** Why a session ended, as the person who was signed out reads it. */
 const END_REASONS = {
@@ -126,8 +95,9 @@ const conn = () => {
             user_id TEXT PRIMARY KEY,
             user_tag TEXT,
             avatar TEXT,                        -- Discord avatar hash
-            perms TEXT NOT NULL DEFAULT '{}',   -- { page: "view" | "edit" }
-            grants TEXT NOT NULL DEFAULT '[]',  -- keys of GRANTS (JSON)
+            perms TEXT NOT NULL DEFAULT '{}',   -- unused since roles (2026-12-20): pages were ticked per person
+            grants TEXT NOT NULL DEFAULT '[]',  -- unused since roles, like perms (kept, not deleted)
+            role TEXT NOT NULL DEFAULT 'staff', -- admin | staff (accessRoles.MEMBER_ROLES)
             note TEXT NOT NULL DEFAULT '',
             added_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
@@ -147,7 +117,9 @@ const conn = () => {
             expires_at INTEGER NOT NULL,
             role_checked_at INTEGER NOT NULL,
             ended_at INTEGER,
-            end_reason TEXT                     -- a key of END_REASONS
+            end_reason TEXT,                    -- a key of END_REASONS
+            user_tag TEXT,                      -- their Discord name and avatar at login: a supporter
+            avatar TEXT                         -- has no staff row to keep them in
         );
         CREATE INDEX IF NOT EXISTS staff_sessions_by_user ON staff_sessions(user_id, created_at);
         CREATE TABLE IF NOT EXISTS staff_audit (
@@ -168,6 +140,12 @@ const conn = () => {
     if (!cols.includes("roles_at")) c.exec("ALTER TABLE staff ADD COLUMN roles_at INTEGER");
     // …and before grants: nobody had one.
     if (!cols.includes("grants")) c.exec("ALTER TABLE staff ADD COLUMN grants TEXT NOT NULL DEFAULT '[]'");
+    // …and before roles (2026-12-20): everyone there was staff (the user's choice —
+    // their ticked pages give way to the Staff role's).
+    if (!cols.includes("role")) c.exec("ALTER TABLE staff ADD COLUMN role TEXT NOT NULL DEFAULT 'staff'");
+    const sessionCols = c.pragma("table_info(staff_sessions)").map((col) => col.name);
+    if (!sessionCols.includes("user_tag")) c.exec("ALTER TABLE staff_sessions ADD COLUMN user_tag TEXT");
+    if (!sessionCols.includes("avatar")) c.exec("ALTER TABLE staff_sessions ADD COLUMN avatar TEXT");
     made = c;
     return c;
 };
@@ -246,61 +224,23 @@ const setSettings = (patch = {}) => {
     return getSettings();
 };
 
-// ── Staff ────────────────────────────────────────────────────────────────────
+// ── People ───────────────────────────────────────────────────────────────────
 
-const parsePerms = (json) => {
-    let p = {};
-    try { p = JSON.parse(json || "{}"); } catch { /* treat as none */ }
-    return Object.fromEntries(Object.entries(p).filter(([k, v]) => PAGE_KEYS.has(k) && LEVELS.has(v)));
-};
-
-const cleanPerms = (perms) => {
-    if (!perms || typeof perms !== "object") throw httpError(400, "perms must be an object { page: \"view\" | \"edit\" }");
-    const out = {};
-    for (const [k, v] of Object.entries(perms)) {
-        if (!PAGE_KEYS.has(k)) throw httpError(400, `Unknown page "${k}"`);
-        if (v === "none" || v === null || v === "") continue;
-        if (!LEVELS.has(v)) throw httpError(400, `Level for ${k} must be view or edit`);
-        out[k] = v;
-    }
-    return out;
-};
-
-// A grant goes with its page: taking the page away takes the grant too.
-const parseGrants = (json, perms) => {
-    let g = [];
-    try { g = JSON.parse(json || "[]"); } catch { /* treat as none */ }
-    return Array.isArray(g) ? GRANTS.map((x) => x.key).filter((k) => g.includes(k) && perms[GRANT_PAGE[k]]) : [];
-};
-
-const cleanGrants = (grants, perms) => {
-    if (!Array.isArray(grants)) throw httpError(400, "grants must be a list");
-    for (const k of grants) if (!GRANT_PAGE[k]) throw httpError(400, `Unknown grant "${k}"`);
-    return GRANTS.map((x) => x.key).filter((k) => grants.includes(k) && perms[GRANT_PAGE[k]]);
-};
-
-// OPEN_PAGES too: their staff writes are audited under the page's name.
-const PAGE_LABEL = Object.fromEntries([...PAGES, ...OPEN_PAGES].map((p) => [p.key, p.label]));
-const describePerms = (perms, grants = []) =>
-    Object.entries(perms)
-        .map(([k, v]) => {
-            const extra = GRANTS.filter((g) => g.page === k && grants.includes(g.key)).map((g) => ` + ${g.label.toLowerCase()}`);
-            return `${PAGE_LABEL[k] || k} (${v}${extra.join("")})`;
-        })
-        .join(", ") || "no pages";
 const who = (s) => `**${s?.userTag || s?.userId}**`;
-// Stored perms keep the order the page sent them in; compare them by page.
-const sortedPerms = (perms) => Object.fromEntries(Object.entries(perms).sort(([a], [b]) => a.localeCompare(b)));
+const roleOfRow = (r) => (MEMBER_ROLES.includes(r?.role) ? r.role : "staff");
 
+/** A row of the staff table (an admin or staff member), with their role's pages. */
 const rowToStaff = (r) => {
     if (!r) return r;
-    const perms = parsePerms(r.perms);
+    const role = roleOfRow(r);
+    const { perms, grants } = accessRoles.of(role);
     return {
         userId: r.user_id,
         userTag: r.user_tag || null,
         avatar: r.avatar || null,
+        role,
         perms,
-        grants: parseGrants(r.grants, perms),
+        grants,
         note: r.note || "",
         addedAt: r.added_at,
         updatedAt: r.updated_at,
@@ -308,7 +248,50 @@ const rowToStaff = (r) => {
     };
 };
 
-const getStaff =(userId) => rowToStaff(conn().prepare("SELECT * FROM staff WHERE user_id = ?").get(String(userId)));
+/** An admin or staff member (the staff table) — supporters are not in it. */
+const getStaff = (userId) => rowToStaff(conn().prepare("SELECT * FROM staff WHERE user_id = ?").get(String(userId)));
+
+/** The supporter record, when they are an ACTIVE supporter (Supporters page) — else null. */
+const activeSupporter = (userId) => {
+    try {
+        return require("./supporterService").get(String(userId), { active: true });
+    } catch {
+        return null; // not one, or gone
+    }
+};
+
+/** Their name and avatar from their latest sign-in (a supporter has no staff row to keep them). */
+const lastSeenAs = (userId) =>
+    conn().prepare("SELECT user_tag, avatar, created_at FROM staff_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1").get(String(userId));
+
+/** An active supporter as a person who may sign in — the Supporter role's pages. */
+const supporterPerson = (sup) => {
+    const seen = lastSeenAs(sup.userId);
+    const { perms, grants } = accessRoles.of("supporter");
+    return {
+        userId: sup.userId,
+        userTag: sup.userTag || seen?.user_tag || null,
+        avatar: seen?.avatar || null,
+        role: "supporter",
+        perms,
+        grants,
+        note: "",
+        addedAt: sup.joinedAt,
+        updatedAt: sup.updatedAt,
+        lastLoginAt: seen?.created_at || null,
+    };
+};
+
+/**
+ * Whoever may sign in with this Discord ID, or null: an admin / staff member
+ * (the staff table — that wins), else an active supporter.
+ */
+const getMember = (userId) => {
+    const staff = getStaff(userId);
+    if (staff) return staff;
+    const sup = activeSupporter(userId);
+    return sup ? supporterPerson(sup) : null;
+};
 
 const keepRoles = (userId, roles) =>
     conn().prepare("UPDATE staff SET roles = ?, roles_at = ? WHERE user_id = ?").run(JSON.stringify(roles || []), now(), String(userId));
@@ -332,61 +315,70 @@ const activeSessionOf = (userId) =>
         .prepare("SELECT * FROM staff_sessions WHERE user_id = ? AND ended_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1")
         .get(String(userId), now());
 
+const onlineOf = (userId) => {
+    const s = activeSessionOf(userId);
+    return s ? { id: s.id, since: s.created_at, lastSeenAt: s.last_seen_at, ip: s.ip, ua: s.ua } : null;
+};
+
+/** Admins and staff (the people added by hand), with their session if signed in. */
 const list = () =>
     conn()
         .prepare("SELECT * FROM staff ORDER BY added_at")
         .all()
-        .map((r) => {
-            const s = activeSessionOf(r.user_id);
-            return { ...rowToStaff(r), online: s ? { id: s.id, since: s.created_at, lastSeenAt: s.last_seen_at, ip: s.ip, ua: s.ua } : null };
-        });
+        .map((r) => ({ ...rowToStaff(r), online: onlineOf(r.user_id) }));
 
 /**
- * `copiedFrom` names the staff member whose access the owner started from
- * (Add → "Copy access from", or Duplicate on their row). It only shapes the
- * panel log line — the pages given are still `perms`/`grants`, as sent. A
- * source removed meanwhile is simply left out of the line.
+ * The active supporters as panel users (Panel Settings → Access) — those in
+ * the staff table too are listed there, under their own role.
  */
-const add = async ({ userId, perms, grants, note, copiedFrom }) => {
+const supporterList = () => {
+    let sups = [];
+    try {
+        sups = require("./supporterService").list();
+    } catch {
+        /* the table is not there yet */
+    }
+    const members = new Set(conn().prepare("SELECT user_id FROM staff").pluck().all());
+    return sups.filter((s) => !members.has(s.userId)).map((s) => ({ ...supporterPerson(s), online: onlineOf(s.userId) }));
+};
+
+const cleanRole = (role) => {
+    if (!MEMBER_ROLES.includes(role)) throw httpError(400, "Pick a role: Admin or Staff (supporters come from the Supporters page)");
+    return role;
+};
+
+const add = async ({ userId, role = "staff", note } = {}) => {
     const id = String(userId || "").trim();
     if (!SNOWFLAKE.test(id)) throw httpError(400, "Enter the person's Discord user ID");
     if (getStaff(id)) throw httpError(409, "This person already has panel access");
-    const p = cleanPerms(perms || {});
-    const g = cleanGrants(grants || [], p);
-    const src = copiedFrom && SNOWFLAKE.test(String(copiedFrom)) ? getStaff(String(copiedFrom)) : null;
+    const r = cleanRole(role);
     // Their name, when the panel's Discord bot can look it up; the login fills it in otherwise.
     let tag = null;
     try { tag = (await require("./discordBus").userTag(id)) || null; } catch { /* unknown user or bus down */ }
     const t = now();
     conn()
-        .prepare("INSERT INTO staff (user_id, user_tag, perms, grants, note, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(id, tag, JSON.stringify(p), JSON.stringify(g), String(note || "").slice(0, 300), t, t);
+        .prepare("INSERT INTO staff (user_id, user_tag, role, note, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(id, tag, r, String(note || "").slice(0, 300), t, t);
     const added = getStaff(id);
-    // Same pages, levels and grants as the source, or changed on the way?
-    const same = src && JSON.stringify(sortedPerms(added.perms)) === JSON.stringify(sortedPerms(src.perms)) && JSON.stringify(added.grants) === JSON.stringify(src.grants);
-    const from = src ? (same ? ` (same as ${who(src)})` : ` (started from ${who(src)}'s access)`) : "";
-    panelLog.add("owner", `Owner gave ${who(added)} (\`${id}\`) panel access — ${describePerms(p, g)}${from}`);
+    panelLog.add("owner", `Owner gave ${who(added)} (\`${id}\`) panel access as **${accessRoles.roleLabel(r)}**`);
     return added;
 };
 
-const update = (userId, { perms, grants, note } = {}) => {
+const update = (userId, { role, note } = {}) => {
     const cur = getStaff(userId);
-    if (!cur) throw httpError(404, "Not a staff member");
-    const p = perms !== undefined ? cleanPerms(perms) : cur.perms;
-    const g = cleanGrants(grants !== undefined ? grants : cur.grants, p);
+    if (!cur) throw httpError(404, "Not an admin or staff member");
+    const r = role !== undefined ? cleanRole(role) : cur.role;
     const n = note !== undefined ? String(note).slice(0, 300) : cur.note;
-    conn()
-        .prepare("UPDATE staff SET perms = ?, grants = ?, note = ?, updated_at = ? WHERE user_id = ?")
-        .run(JSON.stringify(p), JSON.stringify(g), n, now(), cur.userId);
-    if (JSON.stringify(p) !== JSON.stringify(cur.perms) || JSON.stringify(g) !== JSON.stringify(cur.grants)) {
-        panelLog.add("owner", `Owner changed the pages of ${who(cur)}: ${describePerms(cur.perms, cur.grants)} → ${describePerms(p, g)}`);
+    conn().prepare("UPDATE staff SET role = ?, note = ?, updated_at = ? WHERE user_id = ?").run(r, n, now(), cur.userId);
+    if (r !== cur.role) {
+        panelLog.add("owner", `Owner made ${who(cur)} **${accessRoles.roleLabel(r)}** (was ${accessRoles.roleLabel(cur.role)})`);
     }
     return getStaff(cur.userId);
 };
 
 const remove = (userId) => {
     const cur = getStaff(userId);
-    if (!cur) throw httpError(404, "Not a staff member");
+    if (!cur) throw httpError(404, "Not an admin or staff member");
     endSessionsOf(cur.userId, "removed");
     conn().prepare("DELETE FROM staff WHERE user_id = ?").run(cur.userId);
     panelLog.add("owner", `Owner removed the panel access of ${who(cur)}`);
@@ -430,14 +422,16 @@ const kick = (sessionId) => {
     const r = conn().prepare("SELECT * FROM staff_sessions WHERE id = ?").get(String(sessionId));
     if (!r) throw httpError(404, "No such session");
     if (!endSession(r.id, "kicked")) throw httpError(409, "That session has already ended");
-    audit({ userId: r.user_id, sessionId: r.id, action: "kicked by owner", log: { kind: "owner", text: `Owner signed ${who(getStaff(r.user_id) || { userId: r.user_id })} out` } });
+    audit({ userId: r.user_id, sessionId: r.id, action: "kicked by owner", log: { kind: "owner", text: `Owner signed ${who(nameOf(r.user_id))} out` } });
     return sessionToPublic(conn().prepare("SELECT * FROM staff_sessions WHERE id = ?").get(r.id));
 };
 
 /**
- * The staff member behind a token's (sub, sid), or a 401 saying why not.
- * Runs on every staff request — one indexed SELECT, plus a write at most
- * once a minute for "last seen".
+ * The person behind a token's (sub, sid) — admin, staff or supporter, with
+ * their role's pages as of now — or a 401 saying why not. Runs on every
+ * request — one indexed SELECT or two, plus a write at most once a minute for
+ * "last seen". Someone taken off the staff table or the active supporters is
+ * out on their next request.
  */
 const authenticate = (userId, sessionId) => {
     const r = conn().prepare("SELECT * FROM staff_sessions WHERE id = ?").get(String(sessionId || ""));
@@ -447,7 +441,7 @@ const authenticate = (userId, sessionId) => {
         endSession(r.id, "expired");
         throw httpError(401, END_REASONS.expired, { reason: "expired" });
     }
-    const staff = getStaff(r.user_id);
+    const staff = getMember(r.user_id);
     if (!staff) {
         endSession(r.id, "removed");
         throw httpError(401, END_REASONS.removed, { reason: "removed" });
@@ -465,8 +459,22 @@ const can = (staff, page, method = "GET") => {
     return level === "edit" || ["GET", "HEAD", "OPTIONS"].includes(String(method).toUpperCase());
 };
 
-/** Does this staff member hold `grant` (a key of GRANTS)? Never without its page. */
-const has = (staff, grant) => !!GRANT_PAGE[grant] && !!staff?.perms?.[GRANT_PAGE[grant]] && !!staff?.grants?.includes(grant);
+/**
+ * Does this person's role hold `grant` (a key of GRANTS)? Never without its
+ * page — at Edit, for a grant that changes things (accessRoles.GRANTS `edit`).
+ */
+const has = (staff, grant) => {
+    const g = GRANT_BY_KEY[grant];
+    if (!g || !staff?.grants?.includes(grant)) return false;
+    const level = staff.perms?.[g.page];
+    return g.edit ? level === "edit" : !!level;
+};
+
+/** Who an audit or panel log line names: anyone who signed in, even if gone since. */
+const nameOf = (userId) => getMember(userId) || (() => {
+    const seen = lastSeenAs(userId);
+    return { userId: String(userId), userTag: seen?.user_tag || null };
+})();
 
 // ── Audit ────────────────────────────────────────────────────────────────────
 
@@ -485,7 +493,7 @@ const audit = ({ userId, sessionId = null, action, status = null, ip = null, pag
     }
     if (log === false) return;
     if (log) return panelLog.add(log.kind, log.text);
-    const name = who(getStaff(userId) || { userId });
+    const name = who(nameOf(userId));
     const result = status == null ? "" : ` → ${status < 400 ? "✅" : "❌"} ${status}`;
     panelLog.add("staff", `${name}${page ? ` · ${PAGE_LABEL[page] || page}` : ""} · \`${String(action).slice(0, 200)}\`${result}`);
 };
@@ -556,6 +564,20 @@ const memberOf = async (accessToken, guildId) => {
     }
 };
 
+/**
+ * What a role needs on Discord, from memberOf(): null when it is fine, or the
+ * END_REASONS key that keeps them out. Admins need nothing (the shop's owners);
+ * staff the Staff role; supporters only to be in the server. A revoked token
+ * stops anyone — the panel can no longer check them.
+ */
+const discordGate = (role, member, roleId) => {
+    if (member.gone === "discord_revoked") return "discord_revoked";
+    if (role === "admin") return null;
+    if (member.gone) return member.gone;
+    if (role === "staff" && !member.roles.includes(roleId)) return "role_lost";
+    return null;
+};
+
 const avatarOf = (u) => u?.avatar || null;
 const tagOf = (u) => (u?.discriminator && u.discriminator !== "0" ? `${u.username}#${u.discriminator}` : u?.username || null);
 
@@ -581,7 +603,7 @@ const login = async ({ code, state, device, ip, ua }) => {
     } catch (err) {
         const d = err.response?.data;
         if (d?.error === "invalid_grant") throw httpError(400, "This sign-in code was already used or has expired — try again");
-        if (d?.error === "invalid_client") throw httpError(502, "Discord refused the panel's Client ID / Secret — check them under Panel Settings → Staff");
+        if (d?.error === "invalid_client") throw httpError(502, "Discord refused the panel's Client ID / Secret — check them under Panel Settings → Access");
         throw httpError(502, `Discord sign-in failed: ${d?.error_description || d?.error || err.message}`);
     }
     const scopes = String(tokenSet.scope || "").split(" ");
@@ -595,7 +617,8 @@ const login = async ({ code, state, device, ip, ua }) => {
     } catch (err) {
         throw httpError(502, `Could not read your Discord account: ${err.message}`);
     }
-    const staff = getStaff(me.id);
+    // An admin / staff member, or an active supporter — the staff table wins.
+    const staff = getMember(me.id);
     if (!staff) throw httpError(403, "This Discord account has no access to the panel");
 
     let member;
@@ -604,9 +627,12 @@ const login = async ({ code, state, device, ip, ua }) => {
     } catch (err) {
         throw httpError(502, `Could not check your roles on Discord: ${err.message}`);
     }
-    if (member.gone === "left_guild") throw httpError(403, "You are not in the server — panel access needs the Staff role there");
-    if (member.gone) throw httpError(403, "Discord refused the role check — try again");
-    if (!member.roles.includes(s.roleId)) throw httpError(403, "Panel access needs the Staff role in the server");
+    const refused = discordGate(staff.role, member, s.roleId);
+    if (refused === "discord_revoked") throw httpError(403, "Discord refused the role check — try again");
+    if (refused === "left_guild") {
+        throw httpError(403, staff.role === "supporter" ? "You are not in the shop's server — supporters need to be in it to use the panel" : "You are not in the server — panel access needs the Staff role there");
+    }
+    if (refused === "role_lost") throw httpError(403, "Panel access needs the Staff role in the server");
 
     const dev = /^[A-Za-z0-9_-]{8,64}$/.test(String(device || "")) ? String(device) : null;
     const seenDevice = dev && conn().prepare("SELECT 1 FROM staff_sessions WHERE user_id = ? AND device = ? LIMIT 1").get(staff.userId, dev);
@@ -616,13 +642,14 @@ const login = async ({ code, state, device, ip, ua }) => {
     const expiresAt = t + SESSION_TTL_MS;
     const replaced = endSessionsOf(staff.userId, "replaced");
     conn()
-        .prepare(`INSERT INTO staff_sessions (id, user_id, device, ip, ua, discord_token, created_at, last_seen_at, expires_at, role_checked_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, staff.userId, dev, ip || null, String(ua || "").slice(0, 300) || null, seal(tokenSet.access_token), t, t, expiresAt, t);
+        .prepare(`INSERT INTO staff_sessions (id, user_id, device, ip, ua, discord_token, created_at, last_seen_at, expires_at, role_checked_at, user_tag, avatar)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, staff.userId, dev, ip || null, String(ua || "").slice(0, 300) || null, seal(tokenSet.access_token), t, t, expiresAt, t, tagOf(me) || staff.userTag, avatarOf(me));
+    // A supporter has no staff row: their name and avatar live on the session.
     conn()
         .prepare("UPDATE staff SET user_tag = ?, avatar = ?, last_login_at = ? WHERE user_id = ?")
         .run(tagOf(me) || staff.userTag, avatarOf(me), t, staff.userId);
-    keepRoles(staff.userId, member.roles);
+    keepRoles(staff.userId, member.roles || []);
     const ended = replaced ? `ended ${replaced} other session${replaced > 1 ? "s" : ""}` : "";
     audit({
         userId: staff.userId,
@@ -632,7 +659,7 @@ const login = async ({ code, state, device, ip, ua }) => {
         log: {
             kind: "staff",
             text: [
-                `**${tagOf(me) || staff.userTag || staff.userId}** signed in`,
+                `**${tagOf(me) || staff.userTag || staff.userId}** signed in as ${accessRoles.roleLabel(staff.role)}`,
                 !seenDevice && "🆕 **new device**",
                 ip && `IP ${ip}`,
                 ended,
@@ -644,13 +671,13 @@ const login = async ({ code, state, device, ip, ua }) => {
     });
 
     const token = jwt.sign({ kind: "staff", sub: staff.userId, sid: id }, secret(), { expiresIn: Math.floor(SESSION_TTL_MS / 1000) });
-    return { token, staff: getStaff(staff.userId), expiresAt };
+    return { token, staff: getMember(staff.userId), expiresAt };
 };
 
 const logout = (sessionId) => {
     const r = conn().prepare("SELECT user_id FROM staff_sessions WHERE id = ?").get(String(sessionId || ""));
     if (r && endSession(sessionId, "logout")) {
-        audit({ userId: r.user_id, sessionId, action: "logout", log: { kind: "staff", text: `${who(getStaff(r.user_id) || { userId: r.user_id })} signed out` } });
+        audit({ userId: r.user_id, sessionId, action: "logout", log: { kind: "staff", text: `${who(nameOf(r.user_id))} signed out` } });
     }
 };
 
@@ -677,19 +704,21 @@ const sweep = async () => {
                 console.warn(`[Staff] Role check for ${r.user_id} failed: ${err.message}`);
                 continue;
             }
-            const reason = member.gone || (member.roles.includes(s.roleId) ? null : "role_lost");
+            // Gone from the staff table and the supporters: authenticate() ends it on their next request.
+            const person = getMember(r.user_id);
+            const reason = person ? discordGate(person.role, member, s.roleId) : null;
             if (reason) {
                 endSession(r.id, reason);
                 audit({
                     userId: r.user_id,
                     sessionId: r.id,
                     action: `signed out: ${reason}`,
-                    log: { kind: "staff", text: `${who(getStaff(r.user_id) || { userId: r.user_id })} signed out — ${END_REASONS[reason]}` },
+                    log: { kind: "staff", text: `${who(nameOf(r.user_id))} signed out — ${END_REASONS[reason]}` },
                 });
                 console.log(`[Staff] Session of ${r.user_id} ended: ${reason}`);
             } else {
                 conn().prepare("UPDATE staff_sessions SET role_checked_at = ? WHERE id = ?").run(now(), r.id);
-                keepRoles(r.user_id, member.roles);
+                keepRoles(r.user_id, member.roles || []);
             }
         }
     } finally {
@@ -697,7 +726,7 @@ const sweep = async () => {
     }
 };
 
-const status = () => ({ ...getSettings(), staff: conn().prepare("SELECT COUNT(*) AS c FROM staff").get().c, online: list().filter((x) => x.online).length });
+const status = () => ({ ...getSettings(), staff: conn().prepare("SELECT COUNT(*) AS c FROM staff").get().c, online: list().filter((x) => x.online).length + supporterList().filter((x) => x.online).length });
 
 const start = () => {
     conn();
@@ -709,13 +738,16 @@ module.exports = {
     PAGES,
     OPEN_PAGES,
     GRANTS,
+    ROLES: accessRoles.ROLES,
     END_REASONS,
     SESSION_TTL_MS,
     getSettings,
     setSettings,
     isConfigured: () => isConfigured(),
     list,
+    supporterList,
     getStaff,
+    getMember,
     rolesOf,
     add,
     update,

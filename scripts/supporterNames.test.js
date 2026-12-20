@@ -47,6 +47,8 @@ stub("services/discordBus", {
     request: async () => ({}),
 });
 stub("services/ticketMenuService", { get: () => ({ sellers: [] }) });
+// The page as the owner sees it — everything (the role table: scripts/accessRoles.test.js).
+stub("middleware/auth", { hasGrant: () => true, grantAuth: () => (_req, _res, next) => next() });
 
 const sharedStore = require("../server/services/sharedStore");
 const supporters = require("../server/services/supporterService");

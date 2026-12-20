@@ -101,9 +101,11 @@ người dùng nói rõ trong chat.
       `1,000,000 VND` (người dùng chọn 2026-10-20); không có giá trị → `—`. Không dùng `vi-VN` / `đ`.
     - Trang CTV hiển thị tên **Resellers**. Code mới hay sửa một trang: không để lọt chuỗi tiếng Việt nào
       ra UI — grep ký tự có dấu trong phần đã đụng trước khi commit.
-30. Trang staff được cấp: key phải có ở **cả** `server/services/staffService.js` `PAGES` và
-    `client/src/context/access.js` `STAFF_PAGES`, route mount bằng `pageAuth("<key>")` (trang mở cho mọi người đăng
-    nhập — hiện chỉ Tools — nằm ở `OPEN_PAGES` của cả hai file, mount bằng `signedInAuth`). Thao tác cho không
+30. Trang theo vai trò: key phải có ở **cả** `server/services/accessRoles.js` `PAGES` (+ mặc định của từng vai trò
+    trong `DEFAULTS`) và `client/src/context/access.js` `STAFF_PAGES`, route mount bằng `pageAuth("<key>")` (trang mở cho
+    mọi người đăng nhập — User information, Tools — nằm ở `OPEN_PAGES` của cả hai file, mount bằng `signedInAuth`). Phần
+    của một trang giữ lại theo vai trò (tiền, nội dung hàng, xoá…) = một **grant** trong `accessRoles.GRANTS`: server lọc
+    bằng `hasGrant(req.auth, key)` / chặn bằng `grantAuth(key, "…")`, client `useAuth().has(key)`. Thao tác cho không
     / tốn tiền (đơn miễn phí…) = **owner only** (`req.auth.kind === "owner"`, client `useAuth().isOwner`).
 31. Output Discord của panel → `panelLog.add(kind, text)`. `DISCORD_ALERT_WEBHOOK` chỉ dành cho cảnh báo
     hết hạn / nhắc gia hạn của khách (có thể khách thấy) — không bao giờ IP, lỗi, log ở đó.
@@ -133,8 +135,9 @@ người dùng nói rõ trong chat.
   Auto Badge, Auto Deco Gift.
 
 **Đăng nhập:** đúng **một** tài khoản owner = `ADMIN_USERNAME` + `ADMIN_PASSWORD_HASH` trong `.env`
-(không có bảng users), chỉ dùng được trên thiết bị đã duyệt (`ownerAccess.js`, mục 6). Staff đăng nhập bằng Discord OAuth (redirect qua launcher), quyền none/view/edit
-theo từng trang, một session mỗi người, phải giữ role Staff; audit mọi thao tác. Trang chỉ-owner mãi
+(không có bảng users), chỉ dùng được trên thiết bị đã duyệt (`ownerAccess.js`, mục 6). Mọi người khác đăng nhập bằng
+Discord OAuth (redirect qua launcher) với một **vai trò** — admin / staff / supporter (mục 6 "Vai trò") — quyền
+none/view/edit theo trang của vai trò, một session mỗi người; audit mọi thao tác. Trang chỉ-owner mãi
 mãi: Terminal, Systems/Nodes, Panel manage, Git keys, Proxy/Proxies, Bots, Lavalink, Domains/Sites.
 
 ## 2. Repo liên quan (máy local)
@@ -277,8 +280,21 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   tiền hiển thị kiểu `1,000,000 VND`.
 - **Kiến trúc:** panel & bot di chuyển độc lập; bus Discord thay HTTP; không Cloudflare; mỗi node một
   domain; chọn node đích bằng tay (không auto-election); không special-case bot ArnTo.
-- **Tài khoản:** một owner trong `.env`; staff = Discord OAuth, owner thêm từng người, role Staff bắt buộc
-  nhưng chưa đủ; panel không bao giờ cho/lấy role Staff.
+- **Tài khoản:** một owner trong `.env`; mọi người khác = Discord OAuth; panel không bao giờ cho/lấy role Staff.
+- **Vai trò** (2026-12-20, thay quyền tick từng trang cho từng staff): 4 vai trò — **owner** (tài khoản `.env`, toàn
+  quyền), **admin**, **staff**, **supporter**. Owner sửa bảng quyền của admin/staff/supporter ở **Panel Settings → Access**
+  (`accessRoles.js`, kv `__access.roles`; mỗi trang none/view/edit + grant); trang/grant chưa lưu lấy mặc định. Mặc định
+  (thiết kế của người dùng): **admin** = cả mục Shop được sửa, Auto Services chỉ xem, các mục khác không thấy; **không xoá
+  order, không xoá seller** (grant `orders.delete`, `sellers.delete` — chỉ owner); xoá trong supporters/stock/resellers… được.
+  **staff** = như admin nhưng không thấy revenue, Supporters chỉ xem và **không thấy tiền** (số dư, lương, lịch sử, tài khoản
+  ngân hàng — grant `supporters.money`), Sellers chỉ xem. **supporter** = Server Check, Orders, Buyers, Transcripts, Stock
+  **chỉ xem**, Stock không thấy nội dung hàng (grant `stock.items`), chỉ số lượng / ai giao. Ai vào: admin = owner thêm tay,
+  không cần role Discord; staff = owner thêm tay, vẫn phải có role Staff; supporter = **tự động** mọi supporter đang hoạt
+  động trên trang Supporters, phải còn trong server shop, bị gỡ khỏi danh sách = mất quyền ngay request sau. Có ở cả bảng
+  staff lẫn supporter = theo bảng staff. Staff cũ đều thành vai trò staff (cột `perms`/`grants` cũ giữ, không dùng).
+  Trang mở cho mọi người: **User information** (`/me` — trang mặc định sau khi đăng nhập, cả owner) và Tools. User
+  information: tên, avatar, ID, vai trò, trang được dùng, phiên + lịch sử đăng nhập, thao tác gần đây; ai có trên trang
+  Supporters thấy thêm số dư, lịch sử lương, tài khoản nhận tiền của chính mình (chỉ xem). Quyền trên bot Discord: để sau.
 - **Đăng nhập owner theo THIẾT BỊ** (2026-11-02, người dùng đổi từ IP sang thiết bị cùng ngày — server chỉ thấy IP
   mạng, không thấy IP thiết bị; IP mạng thì cả Wi-Fi dùng chung và đổi theo mạng): acc owner chỉ dùng được trên thiết
   bị (trình duyệt) đã duyệt = khoá ngẫu nhiên trong cookie httpOnly `bp_owner_device`, panel chỉ lưu sha256; kiểm ở
@@ -330,7 +346,7 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   thường — Quest lẻ + gói tháng, từng mốc Badge, từng bậc gift / tổ hợp bundle; áp cho CTV đang hoạt
   động trên trang Resellers ở cả 4 nơi (Quest, Badge, Deco Gift trên Discord, Deco Gift tạo trên web);
   để trống = giá thường. Đơn ticket vẫn theo kênh giá CTV của owner.
-- **Người làm hộ seller** (2026-12-19): seller có danh sách **Delegates** trên trang Sellers (owner only) — admin làm
+- **Người làm hộ seller** (2026-12-19): seller có danh sách **Delegates** trên trang Sellers (sửa = vai trò có Sellers edit, mặc định admin) — admin làm
   hộ seller khi seller bận (vd người thân). Tiền delegate cộng/trừ cho supporter (`/supporter-add`, `/supporter-deduct`,
   Adjust trên trang Supporters — chọn sẵn) tính là **seller đó nợ**; delegate tự làm đơn thì **không nhận lương** trong
   `/done` (giống seller); lịch sử vẫn ghi delegate là người làm. Một người làm hộ đúng một seller, không là seller.
@@ -338,10 +354,10 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
 - **Xoá đơn shop** (2026-10-26): xoá được đơn ở **mọi trạng thái** (trừ Deco Gift — Auto quản), không báo
   khách; xoá = gỡ khỏi `orders`, `monthlyOrders` (thống kê tháng), lịch sử + `spent` của buyer,
   tin waiting-list — một hàm `deleteOrder` của Shop cho cả `/order-remove` lẫn panel (bus
-  `order.delete`). Nút Delete trên trang Orders: **owner only**.
+  `order.delete`). Nút Delete trên trang Orders: grant **Delete orders** (`orders.delete`) — mặc định chỉ owner.
 - **Forms** (2026-10-27): trang Forms quản **toàn bộ** `/form` của ArnTo-assistant (nội dung, ô nhập, câu nhắc
   selfbot, role được xem, số ngày giữ); thông tin khách nhập chỉ nằm ở bot, không lên panel. Câu nhắc: assistant
-  gửi `$rq <base64url>` rồi xoá, selfbot giải mã và gửi đúng câu đó. Settings (role xem, số ngày) = owner only.
+  gửi `$rq <base64url>` rồi xoá, selfbot giải mã và gửi đúng câu đó. Settings (role xem, số ngày) = grant **Form settings** (`forms.settings`, mặc định admin + staff có Forms edit).
 - **Deliveries / giao tay** (2026-11-10): trang Deliveries quản các **loại hàng giao tay** của `/giaotay` (ArnTo-assistant):
   người dùng tự soạn mọi tin bot gửi; mỗi loại là **cần xác nhận** hoặc **không cần**; luật viết một lần (tab Rules), mỗi
   loại tick luật nó cần. Tin xác nhận, nút xác nhận và hàng đều **trong DM**; DM bị chặn → tin trong ticket kèm nút Thử
@@ -391,9 +407,9 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   cấp tay mà không phải khách thì không đụng. Phần Discord do bot ArnTo-Shop làm qua bus `role.members` / `role.set`.
 - **Tools** (2026-12-01): tính năng nhỏ lẻ nằm trong **Extras → Tools** (`/tools`), mỗi tool một dòng trong
   `client/src/pages/tools/registry.js` — không thêm trang/mục sidebar riêng. **Mở cho mọi người đăng nhập được panel**
-  (2026-12-20, trước đó owner only) — kể cả staff chưa được cấp trang nào (họ vào thẳng Tools): Tools là trang mở
-  (`OPEN_PAGES` ở `staffService.js` + `client/src/context/access.js`, route `signedInAuth("tools")`), không có gì để tick
-  trên trang Staff; thao tác ghi của staff vẫn vào audit. Thứ chỉ owner được thấy vẫn của owner: phần "On this panel" của
+  (2026-12-20, trước đó owner only) — mọi vai trò: Tools là trang mở (`OPEN_PAGES` ở `accessRoles.js` +
+  `client/src/context/access.js`, route `signedInAuth("tools")`), không có trong bảng quyền; thao tác ghi của staff vẫn
+  vào audit. Thứ chỉ owner được thấy vẫn của owner: phần "On this panel" của
   Discord ID / Webhook / Server lookup (project, `.env`, settings) không gửi cho staff; mỗi staff chỉ thấy/xoá lượt tải
   video của mình, owner thấy hết kèm tên người tải. Tool mới không được để lộ dữ liệu trang chỉ-owner cho staff — kiểm
   `req.auth.kind` ở server.
@@ -438,7 +454,7 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   **ArnTo-Check** chỉ là application Discord để khách liên kết (màn Ủy quyền) — không lệnh, không vào server, không chạy bot,
   không project trên panel; panel chỉ giữ Client ID/Secret của nó. Danh sách server lấy qua OAuth `identify guilds` →
   `/users/@me/guilds` cờ `owner`; kết quả **công khai** trong kênh. Dùng lệnh: **staff** (danh sách trang Staff) + **supporter đang hoạt động**; **không có danh sách admin riêng**. Huỷ liên kết: staff (`/check unlink`)
-  hoặc trang **Server Check** (staff page, edit); supporter chưa được vào panel. Chưa liên kết → bot ping người đó + link (ký cho
+  hoặc trang **Server Check** (trang theo vai trò, edit); supporter vào panel với vai trò Supporter (mặc định chỉ xem). Chưa liên kết → bot ping người đó + link (ký cho
   đúng người, 24h) + nút **Thử lại** sửa tin cũ. Callback Discord đi qua **arnto-link** (Vercel, domain trung tính): gửi code cho
   panel **phía server** rồi 302 về **kênh ticket**; lỗi → trang báo lỗi tiếng Việt — trình duyệt khách không bao giờ thấy domain
   panel (domain callback thì Discord bắt buộc lộ). Domain panel chỉ nằm ở env `PANEL_DOMAINS` của Vercel, không commit. Token

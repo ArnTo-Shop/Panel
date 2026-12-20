@@ -22,7 +22,7 @@ const TABS = [
     { id: "overview", label: "Overview" },
     { id: "config", label: "Config" },
     { id: "integrations", label: "Integrations" },
-    { id: "staff", label: "Staff" },
+    { id: "staff", label: "Access" },
     { id: "security", label: "Security" },
     { id: "recovery", label: "Recovery" },
 ];

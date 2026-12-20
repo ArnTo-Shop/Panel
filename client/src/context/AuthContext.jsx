@@ -1,20 +1,22 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useLocation } from "react-router-dom";
 import api from "../api/client";
-import { accessTo, pageForPath } from "./access";
+import { accessTo, hasGrant, pageForPath } from "./access";
 
 // Two kinds of user (server: middleware/auth.js):
-//   owner  { kind: "owner", username }                         the .env account, everything
-//   staff  { kind: "staff", username, userId, avatar, perms }  Discord login, only their pages
+//   owner  { kind: "owner", role: "owner", username }   the .env account, everything
+//   staff  { kind: "staff", role, username, userId, avatar, perms, grants }
+//          Discord login — role admin | staff | supporter, with that role's pages
 const AuthContext = createContext(null);
 
 const STATE_KEY = "bp_oauth_state";
 const DEVICE_KEY = "bp_device";
 
+const OWNER = (username) => ({ kind: "owner", role: "owner", username });
 const shape = (d) =>
     d.kind === "staff"
-        ? { kind: "staff", username: d.username, userId: d.userId, avatar: d.avatar || null, perms: d.perms || {} }
-        : { kind: "owner", username: d.username };
+        ? { kind: "staff", role: d.role || "staff", username: d.username, userId: d.userId, avatar: d.avatar || null, perms: d.perms || {}, grants: d.grants || [] }
+        : OWNER(d.username);
 
 /** A random id this browser keeps, so the owner hears about logins from a new device. */
 const deviceId = () => {
@@ -46,8 +48,8 @@ export function AuthProvider({ children }) {
             .finally(() => setLoading(false));
     }, []);
 
-    // Permissions can change while a staff member is signed in: pick them up
-    // now and then, so the menu follows what the server already enforces.
+    // Their role, or the role's pages, can change while they are signed in:
+    // pick that up now and then, so the menu follows what the server already enforces.
     useEffect(() => {
         if (user?.kind !== "staff") return;
         const t = setInterval(() => {
@@ -66,7 +68,7 @@ export function AuthProvider({ children }) {
         const res = await api.post("/auth/login", { username, password });
         if (res.status === 202) return res.data.pending;
         localStorage.setItem("token", res.data.token);
-        setUser({ kind: "owner", username: res.data.username });
+        setUser(OWNER(res.data.username));
         return null;
     };
 
@@ -75,7 +77,7 @@ export function AuthProvider({ children }) {
         const { data } = await api.post("/auth/login/pending", { id, key });
         if (data.status === "approved") {
             localStorage.setItem("token", data.token);
-            setUser({ kind: "owner", username: data.username });
+            setUser(OWNER(data.username));
         }
         return data.status;
     };
@@ -116,8 +118,11 @@ export function AuthProvider({ children }) {
         return level === "edit" ? a === "edit" : !!a;
     }, [user]);
 
+    /** Does the user's role hold this part of a page (accessRoles.GRANTS)? The owner always. */
+    const has = useCallback((grant) => hasGrant(user, grant), [user]);
+
     return (
-        <AuthContext.Provider value={{ user, loading, isOwner: user?.kind === "owner", can, login, pollApproval, startDiscordLogin, finishDiscordLogin, logout }}>
+        <AuthContext.Provider value={{ user, loading, isOwner: user?.kind === "owner", can, has, login, pollApproval, startDiscordLogin, finishDiscordLogin, logout }}>
             {children}
         </AuthContext.Provider>
     );

@@ -54,8 +54,9 @@ function SectionForm({ initial, isNew, onSave, saving }) {
 }
 
 export default function HandbookPage() {
-    const { isOwner } = useAuth();
+    const { has } = useAuth();
     const { canEdit } = usePageAccess("handbook");
+    const canChannel = canEdit && has("handbook.channel");
     const [data, setData] = useState(null);
     const [status, setStatus] = useState(null); // botMessages status: { busReady, botName, ... }
     const [targets, setTargets] = useState(null); // channel map
@@ -187,7 +188,7 @@ export default function HandbookPage() {
                 <div style={{ textAlign: "right", fontSize: 12, color: "var(--text-muted)" }}>
                     {published} of {sections.length} published{pending ? ` · ${pending} to publish` : sections.length ? " · in sync" : ""}
                 </div>
-                {isOwner && (
+                {canChannel && (
                     <button className="btn-ghost btn-sm" disabled={busy} onClick={() => { setChannelModal(true); if (!targets) loadTargets(); }}>
                         {data?.channelId ? "Change channel" : "Set channel"}
                     </button>

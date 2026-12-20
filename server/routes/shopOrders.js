@@ -2,12 +2,12 @@ const express = require("express");
 const router = express.Router();
 const orderService = require("../services/orderService");
 const decorGift = require("../services/decorGiftService");
-const { hasGrant } = require("../middleware/auth");
+const { hasGrant, grantAuth } = require("../middleware/auth");
 
 // Mounted behind pageAuth("orders") (see index.js). Thin proxy to the
 // ArnTo-Shop Orders API; the shop enforces its own logic and Discord side-effects.
 // The revenue totals go only to the owner and staff holding the
-// "orders.revenue" grant (Panel Settings → Staff); the page has the rest.
+// "orders.revenue" grant (Panel Settings → Access); the page has the rest.
 
 /** GET /api/shop/orders?status=&sellerId= */
 router.get("/orders", async (req, res, next) => {
@@ -52,12 +52,12 @@ router.post("/orders/:orderId/cancel", async (req, res, next) => {
 });
 
 /**
- * DELETE /api/shop/orders/:orderId — any status, owner only: it rewrites the
- * shop's revenue and history and cannot be undone (Discord: /order-remove,
- * Administrator only).
+ * DELETE /api/shop/orders/:orderId — any status. It rewrites the shop's revenue
+ * and history and cannot be undone (Discord: /order-remove, Administrator
+ * only), so it takes the "Delete orders" grant on top of Edit — the owner's
+ * alone by default (user, 2026-12-20: admins may not delete orders).
  */
-router.delete("/orders/:orderId", async (req, res, next) => {
-    if (req.auth?.kind !== "owner") return res.status(403).json({ error: "Only the owner can delete orders" });
+router.delete("/orders/:orderId", grantAuth("orders.delete", "delete orders"), async (req, res, next) => {
     try {
         res.json(await orderService.deleteOrder(req.params.orderId));
     } catch (err) {

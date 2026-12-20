@@ -28,7 +28,7 @@ const giftPath = require.resolve(path.join(__dirname, "..", "server", "services"
 require.cache[giftPath] = { id: giftPath, filename: giftPath, loaded: true, exports: {} };
 // The route only asks whether the caller may see revenue.
 const authPath = require.resolve(path.join(__dirname, "..", "server", "middleware", "auth"));
-require.cache[authPath] = { id: authPath, filename: authPath, loaded: true, exports: { hasGrant: (auth, grant) => auth?.kind === "owner" || !!auth?.grants?.includes(grant) } };
+require.cache[authPath] = { id: authPath, filename: authPath, loaded: true, exports: { hasGrant: (auth, grant) => auth?.kind === "owner" || !!auth?.grants?.includes(grant), grantAuth: () => (_req, _res, next) => next() } };
 
 const sharedStore = require("../server/services/sharedStore");
 const discordBus = require("../server/services/discordBus");

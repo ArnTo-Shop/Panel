@@ -28,7 +28,7 @@ const imageLinks = require("./imageLinks");
 //  never asks the bot: it reads the map.
 //
 //  Staff (not the owner) post only in the staff server — the one set under
-//  Panel Settings → Staff, ArnTo Shop by default — and only in the channels
+//  Panel Settings → Access, ArnTo Shop by default — and only in the channels
 //  their OWN Discord account can see AND post in there (View Channel + Send
 //  Messages — a read-only channel does not count). The panel works that out
 //  with Discord's own formula from the map and the person's roles, which
@@ -198,7 +198,7 @@ const actorText = (a) => (a?.kind === "staff" ? `**${a.tag || a.id}**` : "Owner"
 
 /**
  * Whose eyes the bot checks a channel with: staff → { userId, guildId } (the
- * staff server from Panel Settings → Staff), the owner → null (anywhere).
+ * staff server from Panel Settings → Access), the owner → null (anywhere).
  */
 const viewerOf = (auth) => {
     if (auth?.kind !== "staff") return null;

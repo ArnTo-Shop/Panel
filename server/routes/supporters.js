@@ -1,10 +1,15 @@
 const express = require("express");
 const supporters = require("../services/supporterService");
 const ticketMenus = require("../services/ticketMenuService");
+const { hasGrant, grantAuth } = require("../middleware/auth");
 
 // Supporters (services/supporterService.js), two routers:
 //
-//   /api/supporters                    the Supporters page (authMiddleware)
+//   /api/supporters                    the Supporters page (pageAuth("supporters")). The
+//                                      money — balances, what they earned and were paid,
+//                                      bank accounts, the salary history, Adjust and Pay —
+//                                      takes the "See money" grant (supporters.money): staff
+//                                      see the people without it (user, 2026-12-20).
 //     GET    /status                   who answers on Discord, totals, the sellers, mySellerId
 //     GET    /banks                    VietQR's bank list (cached a day)
 //     GET    /settings                 the welcome / farewell DM texts
@@ -49,6 +54,13 @@ const { bankList } = require("../services/vietqrBanks");
 
 const panel = express.Router();
 
+// What a supporter record shows only to a role holding supporters.money.
+const MONEY = ["bank", "accountNumber", "accountName", "balance", "owed", "earned", "paid", "lastPayoutAt"];
+const BANK_INPUT = ["bankCode", "bankBin", "accountNumber", "accountName"];
+const seesMoney = (req) => hasGrant(req.auth, "supporters.money");
+const shown = (req, s) => (!s || seesMoney(req) ? s : Object.fromEntries(Object.entries(s).filter(([k]) => !MONEY.includes(k))));
+const moneyOnly = grantAuth("supporters.money", "see or change the supporters' money");
+
 // Who on the panel made the change — a staff member by their Discord tag (and
 // id), or the owner. It becomes the ledger entry's by_id / by_tag, i.e. the
 // "By" column: before this everyone showed the flat "Panel", so you could not
@@ -75,7 +87,8 @@ panel.get(
         } catch {
             /* no ticket menus yet */
         }
-        return { ...supporters.status(), sellers, mySellerId };
+        const { owed, ...status } = supporters.status();
+        return { ...status, ...(seesMoney(req) ? { owed } : {}), sellers, mySellerId };
     }),
 );
 panel.get("/banks", handle(async () => ({ banks: await bankList() })));
@@ -86,23 +99,39 @@ panel.get(
     "/",
     handle(async (req) => {
         await supporters.namesReady();
-        return { supporters: supporters.list({ all: !!req.query.all }) };
+        return { supporters: supporters.list({ all: !!req.query.all }).map((s) => shown(req, s)) };
     }),
 );
 panel.get(
     "/ledger",
+    moneyOnly,
     handle(async (req) => {
         await supporters.namesReady();
         return { entries: supporters.ledger({ userId: req.query.userId || null, kind: req.query.kind || null }) };
     }),
 );
 panel.post("/sync", handle(() => supporters.syncRoles()));
-panel.post("/", handle((req) => supporters.add(req.body || {}, fromPanel(req))));
-panel.get("/:userId", handle((req) => supporters.get(req.params.userId)));
-panel.put("/:userId", handle((req) => supporters.update(req.params.userId, req.body || {})));
+panel.post(
+    "/",
+    handle(async (req) => {
+        const out = await supporters.add(req.body || {}, fromPanel(req));
+        return { ...out, supporter: shown(req, out.supporter), ...(out.entry && !seesMoney(req) ? { entry: undefined } : {}) };
+    }),
+);
+panel.get("/:userId", handle((req) => shown(req, supporters.get(req.params.userId))));
+// Without the money, the bank details they cannot see stay as they are.
+panel.put(
+    "/:userId",
+    handle((req) => {
+        const body = { ...(req.body || {}) };
+        if (!seesMoney(req)) for (const k of BANK_INPUT) delete body[k];
+        return shown(req, supporters.update(req.params.userId, body));
+    }),
+);
 panel.delete("/:userId", handle((req) => supporters.remove(req.params.userId, fromPanel(req))));
 panel.post(
     "/:userId/credit",
+    moneyOnly,
     handle((req) => {
         const body = req.body || {};
         // Salary comes from /done with its order; the page adds or deducts.
@@ -110,7 +139,7 @@ panel.post(
         return supporters.credit(req.params.userId, body, fromPanel(req));
     }),
 );
-panel.post("/:userId/payout", handle((req) => supporters.payout(req.params.userId, req.body || {}, fromPanel(req))));
+panel.post("/:userId/payout", moneyOnly, handle((req) => supporters.payout(req.params.userId, req.body || {}, fromPanel(req))));
 
 // ── ArnTo-Shop ───────────────────────────────────────────────────────────────
 

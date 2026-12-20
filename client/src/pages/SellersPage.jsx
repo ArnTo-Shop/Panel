@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate } from "react-router-dom";
 import api from "../api/client";
-import { useAuth } from "../context/AuthContext";
+import { useAuth, usePageAccess } from "../context/AuthContext";
 import ConfirmModal from "../components/ConfirmModal";
 import { DataTable, EmptyState, Field, Icon, Modal, Notice, PageHeader, StatusBadge, Toggle } from "../components/ui";
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Sellers — the people a ticket's product belongs to. Each has a Discord ID,
 //  a name, an optional ticket category, and a bank account used for the
-//  per-seller payment QR. Because a bank account is money, this is OWNER ONLY
-//  (CLAUDE.md rule 30): the route is behind the owner authMiddleware and the
-//  page refuses anyone who is not the owner. Products reference a seller as
-//  their default (Products page); the Ticket Menus page shows the seller.
+//  per-seller payment QR. A page of the role table (key "sellers", pageAuth on
+//  the server — user, 2026-12-20): staff see it without changing anything, and
+//  removing a seller is a grant of its own ("Delete sellers") that admins do not
+//  hold by default. Products reference a seller as their default (Products
+//  page); the Ticket Menus page shows the seller.
 //
 //  Delegates: admins who act for a seller (someone running the shop for them
 //  while they are away). ArnTo-Shop counts what a delegate adds to / deducts from
@@ -120,7 +120,9 @@ function SellerForm({ initial, isNew, onSave, saving }) {
 }
 
 export default function SellersPage() {
-    const { isOwner } = useAuth();
+    const { has } = useAuth();
+    const { canEdit } = usePageAccess("sellers");
+    const canDelete = canEdit && has("sellers.delete");
     const [sellers, setSellers] = useState(null);
     const [products, setProducts] = useState([]);
     const [error, setError] = useState("");
@@ -140,11 +142,8 @@ export default function SellersPage() {
     }, []);
 
     useEffect(() => {
-        if (isOwner) load();
-    }, [isOwner, load]);
-
-    // Owner only — a seller's bank account is money (rule 30). Staff never get here.
-    if (!isOwner) return <Navigate to="/" replace />;
+        load();
+    }, [load]);
 
     const run = async (fn, { close = true } = {}) => {
         setSaving(true);
@@ -186,9 +185,11 @@ export default function SellersPage() {
                 title="Sellers"
                 description="The people a product belongs to — their ticket category and the bank account the payment QR points to."
                 actions={
-                    <button className="btn-primary" disabled={!sellers} onClick={() => setModal({})}>
-                        <Icon name="plus" /> New seller
-                    </button>
+                    canEdit && (
+                        <button className="btn-primary" disabled={!sellers} onClick={() => setModal({})}>
+                            <Icon name="plus" /> New seller
+                        </button>
+                    )
                 }
             />
 
@@ -201,7 +202,7 @@ export default function SellersPage() {
                     icon="banknote"
                     title="No sellers yet"
                     description="Add a seller so products can point payments at the right bank account."
-                    action={<button className="btn-primary" onClick={() => setModal({})}><Icon name="plus" /> New seller</button>}
+                    action={canEdit && <button className="btn-primary" onClick={() => setModal({})}><Icon name="plus" /> New seller</button>}
                 />
             ) : (
                 <div className="card" style={{ padding: 0 }}>
@@ -233,12 +234,16 @@ export default function SellersPage() {
                                         <StatusBadge tone={s.active ? "success" : "neutral"}>{s.active ? "Active" : "Off"}</StatusBadge>
                                     </td>
                                     <td className="actions">
-                                        <button type="button" className="btn-ghost btn-icon btn-sm" title="Edit" style={{ border: "none" }} onClick={() => setModal({ item: s })}>
-                                            <Icon name="pencil" size={14} />
-                                        </button>
-                                        <button type="button" className="btn-ghost btn-icon btn-sm is-danger" title="Delete" style={{ border: "none" }} onClick={() => askDelete(s)}>
-                                            <Icon name="trash" size={14} />
-                                        </button>
+                                        {canEdit && (
+                                            <button type="button" className="btn-ghost btn-icon btn-sm" title="Edit" style={{ border: "none" }} onClick={() => setModal({ item: s })}>
+                                                <Icon name="pencil" size={14} />
+                                            </button>
+                                        )}
+                                        {canDelete && (
+                                            <button type="button" className="btn-ghost btn-icon btn-sm is-danger" title="Delete" style={{ border: "none" }} onClick={() => askDelete(s)}>
+                                                <Icon name="trash" size={14} />
+                                            </button>
+                                        )}
                                     </td>
                                 </tr>
                             );

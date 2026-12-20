@@ -39,6 +39,7 @@ import BadgesPage from "./pages/BadgesPage";
 import LavalinkPage from "./pages/LavalinkPage";
 import QuestAccountDetail from "./pages/QuestAccountDetail";
 import ToolsPage from "./pages/ToolsPage";
+import MePage from "./pages/MePage";
 import Layout from "./components/Layout";
 
 function Spinner() {
@@ -51,11 +52,11 @@ function Spinner() {
 }
 
 /**
- * Logged in, and allowed here. The owner goes everywhere. Staff only reach the
- * pages they were given, and the ones open to all — Tools (context/access.js):
- * any other URL — Servers, Bots, Terminal, Settings… — sends them to their
- * first page, Tools when they have none. The server enforces the same thing on
- * every request; this only keeps them off dead ends.
+ * Logged in, and allowed here. The owner goes everywhere. Everyone else only
+ * reaches their role's pages and the ones open to all — User information and
+ * Tools (context/access.js): any other URL — Servers, Bots, Terminal,
+ * Settings… — sends them to User information. The server enforces the same
+ * thing on every request; this only keeps them off dead ends.
  */
 function PrivateRoute({ children }) {
     const { user, loading } = useAuth();
@@ -76,7 +77,9 @@ export default function App() {
                         {/* Discord → the launcher → here, with ?code&state (staff sign-in). */}
                         <Route path="/auth/discord/callback" element={<DiscordCallback />} />
                         <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
-                            <Route index element={<Navigate to="/systems" replace />} />
+                            {/* Everyone lands on their own page (user, 2026-12-20). */}
+                            <Route index element={<Navigate to="/me" replace />} />
+                            <Route path="me"            element={<MePage />} />
                             <Route path="bots"          element={<Dashboard />} />
                             <Route path="bots/:id"      element={<BotDetail />} />
                             <Route path="sites"         element={<SitesPage />} />
@@ -136,7 +139,7 @@ export default function App() {
                             <Route path="overview"      element={<Navigate to="/systems" replace />} />
                             <Route path="admin/users"   element={<Navigate to="/systems" replace />} />
                         </Route>
-                        <Route path="*" element={<Navigate to="/systems" replace />} />
+                        <Route path="*" element={<Navigate to="/" replace />} />
                     </Routes>
                 </BrowserRouter>
             </DataProvider>

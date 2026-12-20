@@ -220,6 +220,16 @@ const signedInAuth = (page) => (req, res, next) => {
 const hasGrant = (auth, grant) => auth?.kind === "owner" || (auth?.kind === "staff" && staffService.has(auth.staff, grant));
 
 /**
+ * After pageAuth: a route that only a role holding `grant` may use (Delete
+ * orders, Delete sellers…) — the owner always. `what` finishes the 403's
+ * sentence: "You may not <what>".
+ */
+const grantAuth = (grant, what) => (req, res, next) => {
+    if (hasGrant(req.auth, grant)) return next();
+    res.status(403).json({ error: `You may not ${what}`, code: FORBIDDEN });
+};
+
+/**
  * For code that reads the token itself (terminal WebSocket, bot logs): the
  * owner — on an approved device, or with a CLI key — or null. `req` is
  * required — without it, no.
@@ -247,6 +257,7 @@ module.exports = {
     pageAuth,
     signedInAuth,
     hasGrant,
+    grantAuth,
     identify,
     authenticate,
     ownerOf,

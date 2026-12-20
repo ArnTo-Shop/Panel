@@ -1,7 +1,8 @@
-// Which pages staff can be given — the same keys as PAGES in
-// server/services/staffService.js, which is what actually enforces them.
-// Everything not listed here (or in OPEN_PAGES below) is the owner's alone, on
-// the client too: a staff member who opens any other URL is sent to their first page.
+// The pages of the role table — the same keys as PAGES in
+// server/services/accessRoles.js, which is what actually enforces them (the
+// owner sets each role's level on Panel Settings → Access). Everything not
+// listed here (or in OPEN_PAGES below) is the owner's alone, on the client too:
+// anyone else who opens any other URL is sent to their home page.
 export const STAFF_PAGES = [
     { key: "orders", path: "/orders" },
     { key: "buyers", path: "/buyers" },
@@ -10,6 +11,7 @@ export const STAFF_PAGES = [
     { key: "vouchers", path: "/vouchers" },
     { key: "ticketMenus", path: "/ticket-menus" },
     { key: "products", path: "/products" },
+    { key: "sellers", path: "/sellers" },
     { key: "forms", path: "/forms" },
     { key: "deliveries", path: "/deliveries" },
     { key: "supporters", path: "/supporters" },
@@ -24,11 +26,17 @@ export const STAFF_PAGES = [
     { key: "pricing", path: "/pricing" },
 ];
 
-// Pages every signed-in user has — staff with no page at all included — so
-// there is nothing to tick on Panel Settings → Staff. The same keys as
-// OPEN_PAGES in server/services/staffService.js; the server mounts them with
-// signedInAuth. Tools: open to everyone (user, 2026-12-20).
-export const OPEN_PAGES = [{ key: "tools", path: "/tools" }];
+// Pages every signed-in user has, whatever their role — so they are not in the
+// role table. The same keys as OPEN_PAGES in server/services/accessRoles.js;
+// the server mounts them with signedInAuth. User information is everyone's
+// landing page; Tools is open to everyone (user, 2026-12-20).
+export const OPEN_PAGES = [
+    { key: "me", path: "/me" },
+    { key: "tools", path: "/tools" },
+];
+
+/** What a role is called on the panel. */
+export const ROLE_LABELS = { owner: "Owner", admin: "Admin", staff: "Staff", supporter: "Supporter" };
 
 const ALL_PAGES = [...STAFF_PAGES, ...OPEN_PAGES];
 
@@ -45,13 +53,17 @@ export const accessTo = (user, page) => {
 };
 
 /**
- * Where this user lands after signing in, or when they open a page they cannot
- * use: their first page — Tools when they have none yet (it is open to all).
+ * May this user see the part of a page `grant` covers (server: accessRoles.GRANTS)?
+ * The owner always; anyone else when their role holds it — the server sends
+ * only the grants that count, and leaves the part out of its answers otherwise.
  */
-export const homeFor = (user) => {
-    if (!user || user.kind === "owner") return "/systems";
-    return STAFF_PAGES.find((p) => user.perms?.[p.key])?.path || OPEN_PAGES[0].path;
-};
+export const hasGrant = (user, grant) => !!user && (user.kind === "owner" || !!user.grants?.includes(grant));
+
+/**
+ * Where everyone lands after signing in, and when they open a page they cannot
+ * use: User information (user, 2026-12-20), open to all.
+ */
+export const homeFor = () => "/me";
 
 /**
  * Why a staff session ended (server: staffService.END_REASONS) — or why the

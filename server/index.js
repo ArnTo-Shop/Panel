@@ -186,8 +186,9 @@ app.use("/api/vouchers", pageAuth("vouchers"), require("./routes/vouchers"));
 app.use("/api/ticket-menus", pageAuth("ticketMenus"), require("./routes/ticketMenus").panel);
 // Products referenced by the ticket menus — their own staff page.
 app.use("/api/products", pageAuth("products"), require("./routes/products"));
-// Sellers (with bank accounts for the payment QR) — owner only (money, rule 30).
-app.use("/api/sellers", authMiddleware, require("./routes/sellers"));
+// Sellers (with bank accounts for the payment QR) — a page of the role table:
+// staff see it, deleting one is its own grant (routes/sellers.js).
+app.use("/api/sellers", pageAuth("sellers"), require("./routes/sellers"));
 app.use("/api/forms", pageAuth("forms"), require("./routes/forms").panel);
 app.use("/api/deliveries", pageAuth("deliveries"), require("./routes/deliveries").panel);
 app.use("/api/supporters", pageAuth("supporters"), require("./routes/supporters").panel);
@@ -215,6 +216,8 @@ app.use("/api/cli-access", authMiddleware, require("./routes/cliAccess").panel);
 // its ticket (a plain link has no login).
 app.use("/api/tools/video/file", require("./routes/tools").videoFile);
 app.use("/api/tools", signedInAuth("tools"), require("./routes/tools").panel);
+// User information: the signed-in person's own page, everyone's landing page (routes/me.js).
+app.use("/api/me", signedInAuth("me"), require("./routes/me"));
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Serve React Build in Production

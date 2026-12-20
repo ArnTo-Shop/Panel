@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../api/client";
-import { usePageAccess } from "../context/AuthContext";
+import { useAuth, usePageAccess } from "../context/AuthContext";
 import ConfirmModal from "../components/ConfirmModal";
 import { DataTable, EmptyState, Field, Icon, Modal, Notice, PageHeader, SearchInput, StatCard, StatusBadge } from "../components/ui";
-import { money } from "../utils/format";
+import { fmtNum, money } from "../utils/format";
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Supporters — ArnTo-Shop's paid helpers and their salary.
@@ -14,6 +14,11 @@ import { money } from "../utils/format";
 //  shop; adjustments and payouts are made here or with /supporter-* on Discord.
 //  Every change is in the history. The logic lives in
 //  server/services/supporterService.js.
+//
+//  The money — balances, earned / paid, bank accounts, the history, Pay and
+//  Adjust — shows only to a role holding "See money" (supporters.money, Panel
+//  Settings → Access); the server leaves it out of its answers otherwise. Staff
+//  see the people without it (user, 2026-12-20).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const errMsg = (err, fallback) => err?.response?.data?.error || err?.message || fallback;
@@ -110,7 +115,9 @@ function BankFields({ banks, d, set }) {
     );
 }
 
-function SupporterModal({ initial, isNew, banks, onClose, onDone }) {
+// `withBank` false: a role without the money edits the note only — the server
+// keeps the bank details it cannot see as they are.
+function SupporterModal({ initial, isNew, banks, withBank = true, onClose, onDone }) {
     const [d, setD] = useState(initial);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -121,7 +128,7 @@ function SupporterModal({ initial, isNew, banks, onClose, onDone }) {
         setBusy(true);
         setError("");
         try {
-            const body = { bankCode: d.bankCode, bankBin: d.bankBin, accountNumber: d.accountNumber, accountName: d.accountName, note: d.note };
+            const body = withBank ? { bankCode: d.bankCode, bankBin: d.bankBin, accountNumber: d.accountNumber, accountName: d.accountName, note: d.note } : { note: d.note };
             if (isNew) {
                 const { data } = await api.post("/supporters", { userId: d.userId.trim(), ...body });
                 onDone(discordText(data.discord, "give the role and DM them"));
@@ -145,13 +152,13 @@ function SupporterModal({ initial, isNew, banks, onClose, onDone }) {
                         <input className="input mono" value={d.userId} onChange={(e) => set({ userId: e.target.value })} placeholder="953525563878948914" autoFocus />
                     </Field>
                 )}
-                <BankFields banks={banks} d={d} set={set} />
+                {withBank && <BankFields banks={banks} d={d} set={set} />}
                 <Field label="Note (optional)">
                     <input className="input" value={d.note} maxLength={300} onChange={(e) => set({ note: e.target.value })} />
                 </Field>
-                {!banks.length && <Notice>The bank list could not be loaded from VietQR — try again in a moment.</Notice>}
+                {withBank && !banks.length && <Notice>The bank list could not be loaded from VietQR — try again in a moment.</Notice>}
                 {error && <Notice tone="danger">{error}</Notice>}
-                <Actions onCancel={onClose} busy={busy} label={isNew ? "Add supporter" : "Save"} disabled={(isNew && !SNOWFLAKE.test(d.userId.trim())) || !d.bankBin || !d.accountNumber.trim()} />
+                <Actions onCancel={onClose} busy={busy} label={isNew ? "Add supporter" : "Save"} disabled={(isNew && !SNOWFLAKE.test(d.userId.trim())) || (withBank && (!d.bankBin || !d.accountNumber.trim()))} />
             </form>
         </Modal>
     );
@@ -433,10 +440,12 @@ function History({ userId, onClear, sellerName, refreshKey }) {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 const emptyDraft = { userId: "", userTag: "", bankCode: "", bankBin: "", accountNumber: "", accountName: "", note: "" };
-const toDraft = (s) => ({ userId: s.userId, userTag: s.userTag || "", bankCode: s.bank.code, bankBin: s.bank.bin, accountNumber: s.accountNumber, accountName: s.accountName || "", note: s.note || "" });
+const toDraft = (s) => ({ userId: s.userId, userTag: s.userTag || "", bankCode: s.bank?.code || "", bankBin: s.bank?.bin || "", accountNumber: s.accountNumber || "", accountName: s.accountName || "", note: s.note || "" });
 
 export default function SupportersPage() {
     const { canEdit } = usePageAccess("supporters");
+    const { has } = useAuth();
+    const seesMoney = has("supporters.money");
     const [status, setStatus] = useState(null);
     const [rows, setRows] = useState([]);
     const [banks, setBanks] = useState([]);
@@ -510,42 +519,51 @@ export default function SupportersPage() {
     };
 
     const q = search.trim().toLowerCase();
-    const visible = q ? rows.filter((r) => [r.userId, r.userTag, r.note, r.bank.code].some((v) => String(v || "").toLowerCase().includes(q))) : rows;
+    const visible = q ? rows.filter((r) => [r.userId, r.userTag, r.note, r.bank?.code].some((v) => String(v || "").toLowerCase().includes(q))) : rows;
     const active = visible.filter((r) => r.active);
     const left = visible.filter((r) => !r.active);
 
     const table = (list) => (
-        <DataTable minWidth={900} columns={["Supporter", "Bank", { label: "Balance", align: "right" }, "Owed by", "Earned / paid", "Joined", ""]}>
+        <DataTable
+            minWidth={seesMoney ? 900 : 560}
+            columns={seesMoney ? ["Supporter", "Bank", { label: "Balance", align: "right" }, "Owed by", "Earned / paid", "Joined", ""] : ["Supporter", { label: "Orders", align: "right" }, "Joined", ""]}
+        >
             {list.map((s) => (
                 <tr key={s.userId} style={{ opacity: s.active ? 1 : 0.6 }}>
                     <td className="nowrap top">
                         <Who tag={s.userTag} id={s.userId} />
                         {s.note && <div className="cell-sub" style={{ color: "var(--text-muted)", maxWidth: 220, whiteSpace: "normal" }}>{s.note}</div>}
                     </td>
-                    <td className="nowrap top">
-                        <div>{s.bank.code}</div>
-                        <div className="mono cell-sub" title={s.accountNumber}>
-                            {mask(s.accountNumber)}
-                        </div>
-                    </td>
-                    <td className="mono num top" style={{ fontWeight: 600, color: s.balance > 0 ? "var(--warning)" : "var(--text-dim)" }}>{money(s.balance)}</td>
-                    <td className="nowrap top" style={{ fontSize: 12 }}>
-                        {s.owed.length ? (
-                            s.owed.map((o) => (
-                                <div key={o.sellerId || "none"}>
-                                    {sellerName(o.sellerId)} <span className="mono">{money(o.amount)}</span>
+                    {seesMoney ? (
+                        <>
+                            <td className="nowrap top">
+                                <div>{s.bank.code}</div>
+                                <div className="mono cell-sub" title={s.accountNumber}>
+                                    {mask(s.accountNumber)}
                                 </div>
-                            ))
-                        ) : (
-                            <span style={{ color: "var(--text-dim)" }}>—</span>
-                        )}
-                    </td>
-                    <td className="nowrap top" style={{ fontSize: 12 }}>
-                        <div className="mono">{money(s.earned)}</div>
-                        <div style={{ color: "var(--text-dim)" }}>
-                            paid <span className="mono">{money(s.paid)}</span> · {s.orders} order{s.orders === 1 ? "" : "s"}
-                        </div>
-                    </td>
+                            </td>
+                            <td className="mono num top" style={{ fontWeight: 600, color: s.balance > 0 ? "var(--warning)" : "var(--text-dim)" }}>{money(s.balance)}</td>
+                            <td className="nowrap top" style={{ fontSize: 12 }}>
+                                {s.owed.length ? (
+                                    s.owed.map((o) => (
+                                        <div key={o.sellerId || "none"}>
+                                            {sellerName(o.sellerId)} <span className="mono">{money(o.amount)}</span>
+                                        </div>
+                                    ))
+                                ) : (
+                                    <span style={{ color: "var(--text-dim)" }}>—</span>
+                                )}
+                            </td>
+                            <td className="nowrap top" style={{ fontSize: 12 }}>
+                                <div className="mono">{money(s.earned)}</div>
+                                <div style={{ color: "var(--text-dim)" }}>
+                                    paid <span className="mono">{money(s.paid)}</span> · {s.orders} order{s.orders === 1 ? "" : "s"}
+                                </div>
+                            </td>
+                        </>
+                    ) : (
+                        <td className="mono num top">{fmtNum(s.orders)}</td>
+                    )}
                     <td className="muted top">
                         {fmtDate(s.joinedAt)}
                         {!s.active && <div>left {fmtDate(s.leftAt)}</div>}
@@ -554,12 +572,16 @@ export default function SupportersPage() {
                         <div className="row-actions">
                             {!canEdit ? null : s.active ? (
                                 <>
-                                    <button className="btn-primary btn-sm" disabled={s.balance <= 0} title={s.balance > 0 ? "Pay the whole balance" : "Nothing to pay"} onClick={() => setModal({ type: "pay", supporter: s })}>
-                                        Pay
-                                    </button>
-                                    <button className="btn-ghost btn-sm" title="Add to or deduct from the balance" onClick={() => setModal({ type: "adjust", supporter: s })}>
-                                        Adjust
-                                    </button>
+                                    {seesMoney && (
+                                        <>
+                                            <button className="btn-primary btn-sm" disabled={s.balance <= 0} title={s.balance > 0 ? "Pay the whole balance" : "Nothing to pay"} onClick={() => setModal({ type: "pay", supporter: s })}>
+                                                Pay
+                                            </button>
+                                            <button className="btn-ghost btn-sm" title="Add to or deduct from the balance" onClick={() => setModal({ type: "adjust", supporter: s })}>
+                                                Adjust
+                                            </button>
+                                        </>
+                                    )}
                                     <button className="btn-ghost btn-sm" onClick={() => setModal({ type: "edit", supporter: s })}>
                                         Edit
                                     </button>
@@ -569,9 +591,11 @@ export default function SupportersPage() {
                                     Add again
                                 </button>
                             )}
-                            <button className="btn-ghost btn-sm" onClick={() => setHistoryOf(s.userId)}>
-                                History
-                            </button>
+                            {seesMoney && (
+                                <button className="btn-ghost btn-sm" onClick={() => setHistoryOf(s.userId)}>
+                                    History
+                                </button>
+                            )}
                             {canEdit && s.active && (
                                 <button
                                     className="btn-ghost btn-sm is-danger"
@@ -627,7 +651,7 @@ export default function SupportersPage() {
             {status && (
                 <div className="stat-grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 220px))" }}>
                     <StatCard label="Supporters" value={status.active} />
-                    <StatCard label="Owed in total" value={money(status.owed)} tone={status.owed > 0 ? "warning" : undefined} />
+                    {seesMoney && <StatCard label="Owed in total" value={money(status.owed)} tone={status.owed > 0 ? "warning" : undefined} />}
                 </div>
             )}
 
@@ -661,12 +685,12 @@ export default function SupportersPage() {
                 )}
             </div>
 
-            <History userId={historyOf} onClear={() => setHistoryOf(null)} sellerName={sellerName} refreshKey={historyKey} />
+            {seesMoney && <History userId={historyOf} onClear={() => setHistoryOf(null)} sellerName={sellerName} refreshKey={historyKey} />}
 
             {modal?.type === "new" && (
                 <SupporterModal initial={modal.supporter ? toDraft(modal.supporter) : emptyDraft} isNew banks={banks} onClose={() => setModal(null)} onDone={done} />
             )}
-            {modal?.type === "edit" && <SupporterModal initial={toDraft(modal.supporter)} banks={banks} onClose={() => setModal(null)} onDone={done} />}
+            {modal?.type === "edit" && <SupporterModal initial={toDraft(modal.supporter)} banks={banks} withBank={seesMoney} onClose={() => setModal(null)} onDone={done} />}
             {modal?.type === "adjust" && (
                 <AdjustModal supporter={modal.supporter} sellers={sellers} mySellerId={status?.mySellerId || null} onClose={() => setModal(null)} onDone={done} />
             )}

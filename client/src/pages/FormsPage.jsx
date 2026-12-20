@@ -354,7 +354,8 @@ function SettingsForm({ initial, forms, vars, roleName, onSave, saving }) {
 
 export default function FormsPage() {
     const { canEdit } = usePageAccess("forms");
-    const { isOwner } = useAuth();
+    const { has } = useAuth();
+    const canSettings = canEdit && has("forms.settings");
     const [data, setData] = useState(null);
     const [server, setServer] = useState({ bot: null, roles: [], channels: [] });
     const [error, setError] = useState("");
@@ -427,7 +428,7 @@ export default function FormsPage() {
                 description={<>What <code className="mono">/form</code> on ArnTo-assistant posts in a ticket. What customers type stays in the bot — only the viewer roles can read it.</>}
                 actions={
                     <>
-                        {isOwner && (
+                        {canSettings && (
                             <button className="btn-ghost" disabled={!data} onClick={() => setModal({ kind: "settings" })}>
                                 <Icon name="settings" /> Settings
                             </button>

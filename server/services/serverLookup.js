@@ -224,7 +224,7 @@ const onPanel = async (client, id) => {
     const out = [];
     try {
         if (String(staffService.getSettings().guildId || "") === id) {
-            out.push({ where: "Staff server", detail: "Panel Settings → Staff: staff sign-in needs its Staff role; the Messages and Webhooks pages work in it", link: "/panel-manage/staff" });
+            out.push({ where: "Staff server", detail: "Panel Settings → Access: staff sign-in needs its Staff role; the Messages and Webhooks pages work in it", link: "/panel-manage/staff" });
         }
     } catch {
         /* staff settings not set */

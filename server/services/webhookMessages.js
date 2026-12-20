@@ -10,7 +10,7 @@ const imageLinks = require("./imageLinks");
 // ─────────────────────────────────────────────────────────────────────────────
 //  Webhooks — Discohook on the panel, without pasting webhook URLs.
 //
-//  The shop's server (Panel Settings → Staff, ArnTo Shop by default) is the
+//  The shop's server (Panel Settings → Access, ArnTo Shop by default) is the
 //  only one used. Its webhooks come from ArnTo-assistant, which can read every
 //  webhook's token (Administrator), over the bus:
 //
@@ -250,7 +250,7 @@ const publicWebhook = (w) => ({
 });
 
 const getScan = () => kvGet(SCAN);
-/** The list, if it is the shop server's (the server can be changed under Panel Settings → Staff). */
+/** The list, if it is the shop server's (the server can be changed under Panel Settings → Access). */
 const currentScan = () => {
     const scan = getScan();
     return scan?.guild?.id && scan.guild.id === shopGuildId() ? scan : null;
@@ -311,7 +311,7 @@ const loadScan = async ({ manual = false } = {}) => {
         throw httpError(429, `The webhook list was just loaded — it can be reloaded again in ${min} minute${min === 1 ? "" : "s"}`);
     }
     const guildId = shopGuildId();
-    if (!SNOWFLAKE.test(guildId)) throw httpError(503, "No shop server is set (Panel Settings → Staff)");
+    if (!SNOWFLAKE.test(guildId)) throw httpError(503, "No shop server is set (Panel Settings → Access)");
     const bot = handler(CMD.list);
     kvSet(SCAN_TRIED, Date.now());
     loading = discordBus

@@ -207,7 +207,7 @@ function OrderModal({ order, canAct, canDelete, busy, onAction, onBuyerOrders, o
 
 export default function OrdersPage() {
     const { canEdit } = usePageAccess("orders");
-    const { isOwner } = useAuth(); // deleting rewrites revenue and history: owner only
+    const { has } = useAuth(); // deleting rewrites revenue and history: its own grant (owner only by default)
     const [orders, setOrders] = useState([]);
     const [stats, setStats] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -292,7 +292,7 @@ export default function OrdersPage() {
 
     // Who may do what to an order — the table row and the details dialog alike.
     const canActOn = (o) => canEdit && o.status === "pending" && !o.source;
-    const canDeleteOrder = (o) => isOwner && !o.source;
+    const canDeleteOrder = (o) => has("orders.delete") && !o.source;
     // The live record (the list refreshes every 15 s); gone once it is deleted.
     const opened = openId && orders.find((o) => o.orderId === openId);
     const statsStale = stats && (stats.period || "all") !== period;
@@ -315,7 +315,7 @@ export default function OrdersPage() {
 
             {/* Statistics for the picked month / year / all time (orders placed
                 in it). The server leaves revenue out for staff without the
-                "See revenue" grant (Panel Settings → Staff). */}
+                "See revenue" grant (Panel Settings → Access). */}
             {stats && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 20, opacity: statsStale ? 0.55 : 1, transition: "opacity .15s" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>

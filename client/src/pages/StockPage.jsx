@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../api/client";
-import { usePageAccess } from "../context/AuthContext";
+import { useAuth, usePageAccess } from "../context/AuthContext";
 import ConfirmModal from "../components/ConfirmModal";
 import { DataTable, EmptyState, Field, Icon, Modal, Notice, PageHeader, SearchInput, StatusBadge, Toggle } from "../components/ui";
 
@@ -217,8 +217,12 @@ function ProductForm({ initial, defaultMessage, isNew, onSave, saving }) {
 
 // ── Stock tab ────────────────────────────────────────────────────────────────
 
+// Without "See the goods" (stock.items) the server sends no item content: the
+// list is then how many there are, when they came in and their state.
 function StockTab({ product, onChanged }) {
     const { canEdit } = usePageAccess("stock");
+    const { has } = useAuth();
+    const seesGoods = has("stock.items");
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [text, setText] = useState("");
@@ -292,7 +296,7 @@ function StockTab({ product, onChanged }) {
 
     const pending = useMemo(() => (product.multiline ? text.split(/\n[ \t]*\n/) : text.split("\n")).filter((s) => s.trim()).length, [text, product.multiline]);
     const q = search.trim().toLowerCase();
-    const visible = q ? items.filter((i) => i.content.toLowerCase().includes(q)) : items;
+    const visible = q && seesGoods ? items.filter((i) => String(i.content || "").toLowerCase().includes(q)) : items;
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -324,10 +328,14 @@ function StockTab({ product, onChanged }) {
             </div>}
 
             <div className="toolbar">
-                <SearchInput value={search} onChange={setSearch} placeholder="Search the stock…" style={{ flex: "1 1 200px", maxWidth: 300 }} />
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)", cursor: "pointer" }}>
-                    <Toggle checked={showAll} onChange={setShowAll} /> Show contents
-                </label>
+                {seesGoods && (
+                    <>
+                        <SearchInput value={search} onChange={setSearch} placeholder="Search the stock…" style={{ flex: "1 1 200px", maxWidth: 300 }} />
+                        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--text-muted)", cursor: "pointer" }}>
+                            <Toggle checked={showAll} onChange={setShowAll} /> Show contents
+                        </label>
+                    </>
+                )}
                 <span className="toolbar-count">
                     {visible.length} / {items.length} items
                 </span>
@@ -344,13 +352,15 @@ function StockTab({ product, onChanged }) {
                 <EmptyState compact icon="stock" title="The stock is empty" description={canEdit ? "Paste items in the box above." : undefined} />
             ) : (
                 <>
-                    <DataTable minWidth={520} columns={["#", "Content", "Added", "Status", ""]}>
+                    <DataTable minWidth={seesGoods ? 520 : 360} columns={seesGoods ? ["#", "Content", "Added", "Status", ""] : ["#", "Added", "Status", ""]}>
                         {visible.slice(0, limit).map((i) => (
                             <tr key={i.id}>
                                 <td className="mono top" style={{ color: "var(--text-dim)", fontSize: 11 }}>{i.id}</td>
-                                <td className="top" style={{ maxWidth: 420 }}>
-                                    <Secret text={i.content} shown={showAll || shown.has(i.id)} onToggle={() => toggleShown(i.id)} />
-                                </td>
+                                {seesGoods && (
+                                    <td className="top" style={{ maxWidth: 420 }}>
+                                        <Secret text={i.content} shown={showAll || shown.has(i.id)} onToggle={() => toggleShown(i.id)} />
+                                    </td>
+                                )}
                                 <td className="muted top">{fmtDate(i.addedAt)}</td>
                                 <td className="top">
                                     {i.status === "reserved" ? <StatusBadge tone="warning">Delivering</StatusBadge> : <StatusBadge tone="success">Available</StatusBadge>}

@@ -5,7 +5,7 @@ import { END_REASONS } from "../context/access";
 import api from "../api/client";
 
 // The owner signs in with the .env account; staff only with Discord (the
-// button shows once Discord login is set up under Panel Settings → Staff).
+// button shows once Discord login is set up under Panel Settings → Access).
 // On a device the owner account does not know, a right password is not enough:
 // the panel's bot asks on Discord (Allow / Deny) and this page waits for the
 // answer (server/services/ownerAccess.js).
@@ -46,7 +46,7 @@ export default function Login() {
             try {
                 const status = await pollApproval(waiting);
                 if (stopped) return;
-                if (status === "approved") navigate("/systems");
+                if (status === "approved") navigate("/me");
                 else if (status === "denied") { setWaiting(null); setError("This sign-in was denied on Discord."); }
                 else if (status === "expired") { setWaiting(null); setError("Nobody allowed this sign-in in time. Sign in again."); }
             } catch {
@@ -77,7 +77,7 @@ export default function Login() {
         try {
             const pending = await login(username, password);
             if (pending) setWaiting(pending);
-            else navigate("/systems");
+            else navigate("/me");
         } catch (err) {
             setError(err.response?.data?.error || "Invalid credentials. Please try again.");
         } finally {
@@ -242,7 +242,7 @@ export default function Login() {
                             <>
                                 <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "18px 0", color: "var(--text-dim)", fontSize: 12 }}>
                                     <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
-                                    staff
+                                    team
                                     <span style={{ flex: 1, height: 1, background: "var(--border)" }} />
                                 </div>
                                 <button

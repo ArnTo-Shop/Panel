@@ -16,8 +16,9 @@ const router = express.Router();
  *    (services/ownerAccess.js). To change the password, regenerate the hash
  *    and restart the panel:
  *      node -e "console.log(require('bcryptjs').hashSync('newpassword',10))"
- *  - STAFF: Discord login only (services/staffService.js) — the owner adds them
- *    and picks their pages under Panel Settings → Staff. They have no password.
+ *  - EVERYONE ELSE: Discord login only (services/staffService.js) — admins and
+ *    staff the owner adds with their role, supporters from the Supporters page;
+ *    each role's pages are set under Panel Settings → Access. No password.
  */
 
 const ownerToken = (username) => jwt.sign({ username }, process.env.JWT_SECRET, { expiresIn: "24h" });
@@ -84,11 +85,24 @@ router.post("/login/pending", (req, res) => {
     res.json({ status: "approved", token: ownerToken(username), username });
 });
 
+/** What the browser learns about someone signed in with Discord (verify and login answer alike). */
+const personOut = (s) => ({
+    kind: "staff",
+    role: s.role,
+    username: s.userTag || s.userId,
+    userId: s.userId,
+    avatar: s.avatar,
+    perms: s.perms,
+    grants: s.grants,
+});
+
 /**
  * GET /api/auth/verify
  * Who the token belongs to:
- *   { valid, kind: "owner", username, cli? }   cli = { id, name, expiresAt } for a CLI key
- *   { valid, kind: "staff", username, userId, avatar, perms, expiresAt }
+ *   { valid, kind: "owner", role: "owner", username, cli? }   cli = { id, name, expiresAt } for a CLI key
+ *   { valid, kind: "staff", role, username, userId, avatar, perms, grants, expiresAt }
+ *     kind "staff" = anyone signed in with Discord; role = admin | staff | supporter,
+ *     perms / grants = that role's (services/accessRoles.js)
  * A 401 carries `reason` (why the session ended — or, for the owner, that the
  * device is not approved) for the login page.
  */
@@ -101,17 +115,8 @@ router.get("/verify", (req, res) => {
         return res.status(401).json({ valid: false, error: err.message, code: AUTH_REQUIRED, ...(err.reason ? { reason: err.reason } : {}) });
     }
     // A CLI key (services/cliAccess.js) is the owner too; `cli` says which key.
-    if (who.kind === "owner") return res.json({ valid: true, kind: "owner", username: who.username, ...(who.cli ? { cli: who.cli } : {}) });
-    const s = who.staff;
-    res.json({
-        valid: true,
-        kind: "staff",
-        username: s.userTag || s.userId,
-        userId: s.userId,
-        avatar: s.avatar,
-        perms: s.perms,
-        expiresAt: who.session.expiresAt,
-    });
+    if (who.kind === "owner") return res.json({ valid: true, kind: "owner", role: "owner", username: who.username, ...(who.cli ? { cli: who.cli } : {}) });
+    res.json({ valid: true, ...personOut(who.staff), expiresAt: who.session.expiresAt });
 });
 
 /** GET /api/auth/discord — is Discord login available on this panel? */
@@ -147,15 +152,7 @@ router.post("/discord", async (req, res) => {
             ip: clientIp(req),
             ua: req.headers["user-agent"],
         });
-        res.json({
-            token,
-            kind: "staff",
-            username: staff.userTag || staff.userId,
-            userId: staff.userId,
-            avatar: staff.avatar,
-            perms: staff.perms,
-            expiresAt,
-        });
+        res.json({ token, ...personOut(staff), expiresAt });
     } catch (err) {
         if (!err.status || err.status >= 500) console.error(`[Staff] Discord login failed: ${err.message}`);
         res.status(err.status || 500).json({ error: err.message });

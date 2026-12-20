@@ -1,6 +1,7 @@
 const express = require("express");
 const handbook = require("../services/handbookService");
 const botMessages = require("../services/botMessages");
+const { grantAuth } = require("../middleware/auth");
 
 // Mounted at /api/handbook behind pageAuth("handbook") — the Handbook page
 // (services/handbookService.js). The owner picks the channel; staff with the
@@ -30,18 +31,15 @@ const handle = (fn) => async (req, res, next) => {
     }
 };
 
-/** Setting the target channel is the owner's alone, even on this staff page. */
-const ownerOnly = (req, res, next) => {
-    if (req.auth?.kind !== "owner") return res.status(403).json({ error: "Only the panel owner can change the handbook channel", code: "FORBIDDEN" });
-    next();
-};
+/** Setting the target channel takes the "Handbook channel" grant on top of Edit (Panel Settings → Access). */
+const channelGrant = grantAuth("handbook.channel", "change the handbook channel");
 
 router.get("/", handle(() => handbook.get()));
 router.get("/status", handle((req) => botMessages.status(req.auth)));
 router.get("/targets", handle((req) => botMessages.targets({ auth: req.auth })));
 router.post("/targets/reload", handle((req) => botMessages.reload(req.auth)));
 
-router.put("/channel", ownerOnly, handle((req) => handbook.setChannel(req.body || {}, req.auth)));
+router.put("/channel", channelGrant, handle((req) => handbook.setChannel(req.body || {}, req.auth)));
 
 router.post("/sections", handle((req) => handbook.addSection(req.body || {}, req.auth)));
 router.put("/sections/:id", handle((req) => handbook.updateSection(req.params.id, req.body || {}, req.auth)));

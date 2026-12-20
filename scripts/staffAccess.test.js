@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * Checks for staff access (server/services/staffService.js + middleware/auth.js):
- * settings, adding staff and their page permissions and grants (Orders revenue,
- * down to /api/shop/orders/stats), the Discord login against a
- * stubbed Discord (identity, Staff role, one session at a time, new-device notice),
- * the owner-only default, page gates (view = GET, edit = everything), the audit
- * log and its lines in the panel log channel, the role re-check sweep, and
- * every way a session ends.
+ * Checks for panel access (server/services/staffService.js + accessRoles.js +
+ * middleware/auth.js): settings, the role table (defaults, the owner's edits,
+ * grants that need their page — Orders revenue down to /api/shop/orders/stats),
+ * adding admins and staff, supporters signing in by themselves, the Discord
+ * login against a stubbed Discord (identity, what each role needs there, one
+ * session at a time, new-device notice), the owner-only default, page gates
+ * (view = GET, edit = everything), the audit log and its lines in the panel log
+ * channel, the role re-check sweep, and every way a session ends.
  * Run:  node scripts/staffAccess.test.js
  */
 
@@ -26,12 +27,44 @@ process.env.ADMIN_ALLOWED_IPS = "203.0.113.7";
 const dbPath = require.resolve(path.join(__dirname, "..", "server", "db"));
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { get: async () => null, set: async () => {}, find: async () => [], findOne: async () => null } };
 
+// Stand-in for the Supporters page: who is a supporter, and whether still active.
+const SUPPORTERS = new Map(); // userId → { userId, userTag, active, joinedAt }
+const supPath = require.resolve(path.join(__dirname, "..", "server", "services", "supporterService"));
+const notSupporter = () => Object.assign(new Error("Not a supporter"), { status: 404 });
+require.cache[supPath] = {
+    id: supPath,
+    filename: supPath,
+    loaded: true,
+    exports: {
+        get: (id, { active = false } = {}) => {
+            const s = SUPPORTERS.get(String(id));
+            if (!s || (active && !s.active)) throw notSupporter();
+            return s;
+        },
+        list: ({ all = false } = {}) => [...SUPPORTERS.values()].filter((s) => all || s.active),
+    },
+};
+
 const axios = require("axios");
 const jwt = require("jsonwebtoken");
 const sharedStore = require("../server/services/sharedStore");
 const discordBus = require("../server/services/discordBus");
 const panelLog = require("../server/services/panelLog");
+
+// A panel from before roles: staff rows with ticked pages, sessions without names.
+const OLDIE = "700000000000000010";
+sharedStore.raw().exec(`
+    CREATE TABLE staff (user_id TEXT PRIMARY KEY, user_tag TEXT, avatar TEXT, perms TEXT NOT NULL DEFAULT '{}',
+        grants TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', added_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        last_login_at INTEGER, roles TEXT, roles_at INTEGER);
+    CREATE TABLE staff_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, device TEXT, ip TEXT, ua TEXT, discord_token TEXT,
+        created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, role_checked_at INTEGER NOT NULL,
+        ended_at INTEGER, end_reason TEXT);
+`);
+sharedStore.raw().prepare("INSERT INTO staff (user_id, user_tag, perms, grants, added_at, updated_at) VALUES (?, 'oldie', ?, ?, 1, 1)").run(OLDIE, JSON.stringify({ stock: "view" }), JSON.stringify(["orders.revenue"]));
+
 const staff = require("../server/services/staffService");
+const roles = require("../server/services/accessRoles");
 const { authMiddleware, pageAuth, signedInAuth, hasGrant, isOwnerToken, identify } = require("../server/middleware/auth");
 
 // ── Discord stub ─────────────────────────────────────────────────────────────
@@ -39,6 +72,8 @@ const GUILD = "1103736775815471257";
 const STAFF_ROLE = "1134354122867482716";
 const LAN = "953525563878948914"; // staff
 const MINH = "612880338590498816"; // staff
+const ARNTO = "700000000000000020"; // admin
+const SUP = "700000000000000030"; // an active supporter
 const KHACH = "700000000000000001"; // has the role, never added
 
 // access token → { user, member: { roles } | 404 | 401 | "down" }
@@ -185,83 +220,148 @@ const login = (userId, member, extra = {}) => {
         try { assert.ok(!staff._checkState(s)); } finally { Date.now = realNow; }
     });
 
-    console.log("staff");
+    console.log("roles");
 
-    await test("added by Discord ID, with their name when the bot can see it", async () => {
+    const SHOP = roles.PAGES.filter((p) => p.section === "Shop").map((p) => p.key);
+    const AUTO = roles.PAGES.filter((p) => p.section === "Auto Services").map((p) => p.key);
+
+    await test("admin by default: all of Shop, Auto Services to view, never deleting orders or sellers", () => {
+        const a = roles.of("admin");
+        for (const k of SHOP) assert.strictEqual(a.perms[k], "edit", k);
+        for (const k of AUTO) assert.strictEqual(a.perms[k], "view", k);
+        assert.deepStrictEqual(Object.keys(a.perms).sort(), [...SHOP, ...AUTO].sort());
+        for (const g of ["orders.revenue", "supporters.money", "stock.items"]) assert.ok(a.grants.includes(g), g);
+        for (const g of ["orders.delete", "sellers.delete"]) assert.ok(!a.grants.includes(g), g);
+    });
+
+    await test("staff by default: like admin, without revenue, supporters' money or editing sellers", () => {
+        const s = roles.of("staff");
+        assert.strictEqual(s.perms.orders, "edit");
+        assert.strictEqual(s.perms.stock, "edit");
+        assert.strictEqual(s.perms.resellers, "edit");
+        assert.strictEqual(s.perms.supporters, "view");
+        assert.strictEqual(s.perms.sellers, "view");
+        for (const k of AUTO) assert.strictEqual(s.perms[k], "view", k);
+        for (const g of ["orders.revenue", "supporters.money", "orders.delete", "sellers.delete"]) assert.ok(!s.grants.includes(g), g);
+    });
+
+    await test("supporter by default: five pages to view, no goods", () => {
+        const s = roles.of("supporter");
+        assert.deepStrictEqual(s.perms, { serverCheck: "view", orders: "view", buyers: "view", transcripts: "view", stock: "view" });
+        assert.deepStrictEqual(s.grants, []);
+        // Open pages are nobody's to give.
+        assert.ok(!roles.PAGES.some((p) => roles.OPEN_PAGES.some((o) => o.key === p.key)));
+        assert.deepStrictEqual(roles.of("owner"), { perms: {}, grants: [] });
+    });
+
+    await test("the owner edits a role: only known pages, levels and grants; each change in the panel log", () => {
+        assert.throws(() => roles.setRole("owner", {}), (e) => e.status === 404);
+        assert.throws(() => roles.setRole("staff", { perms: { terminal: "edit" } }), /Unknown page/);
+        assert.throws(() => roles.setRole("staff", { perms: { stock: "admin" } }), /none, view or edit/);
+        assert.throws(() => roles.setRole("staff", { grants: ["orders.everything"] }), /Unknown grant/);
+        assert.throws(() => roles.setRole("staff", { grants: "orders.revenue" }), /grants must be/);
+        logged.length = 0;
+        const t = roles.setRole("staff", { perms: { vouchers: "none", stock: "view" }, grants: { "orders.revenue": true } });
+        assert.strictEqual(t.perms.vouchers, "none");
+        assert.strictEqual(t.grants["orders.revenue"], true);
+        // Left out = kept as it was.
+        assert.strictEqual(t.perms.orders, "edit");
+        assert.strictEqual(lastLog().kind, "owner");
+        assert.match(lastLog().text, /\*\*Staff\*\* role: Stock edit → view, Vouchers edit → none, \+ See revenue$/);
+        const s = roles.of("staff");
+        assert.ok(!("vouchers" in s.perms));
+        assert.ok(s.grants.includes("orders.revenue"));
+        // Saving the same again says nothing.
+        logged.length = 0;
+        roles.setRole("staff", { perms: { stock: "view" } });
+        assert.strictEqual(logged.length, 0);
+        // A list of grants = exactly those ticked.
+        assert.deepStrictEqual(Object.entries(roles.setRole("staff", { grants: ["stock.items"] }).grants).filter(([, v]) => v).map(([k]) => k), ["stock.items"]);
+        // Reset = the design again.
+        assert.deepStrictEqual(roles.resetRole("staff"), roles.defaults().staff);
+    });
+
+    await test("a grant counts only with its page — one that changes things only at Edit", () => {
+        roles.setRole("supporter", { grants: { "orders.delete": true, "stock.items": true } });
+        // Orders is view for supporters: deleting is not theirs; the goods are, with Stock at view.
+        assert.deepStrictEqual(roles.of("supporter").grants, ["stock.items"]);
+        roles.setRole("supporter", { perms: { stock: "none" } });
+        assert.deepStrictEqual(roles.of("supporter").grants, []);
+        roles.resetRole("supporter");
+        assert.ok(!staff.has({ perms: { orders: "view" }, grants: ["orders.delete"] }, "orders.delete"));
+        assert.ok(staff.has({ perms: { orders: "edit" }, grants: ["orders.delete"] }, "orders.delete"));
+        assert.ok(!staff.has({ perms: {}, grants: ["orders.revenue"] }, "orders.revenue"));
+        assert.ok(!staff.has({ perms: { orders: "view" }, grants: ["nope"] }, "nope"));
+        assert.ok(hasGrant({ kind: "owner", username: "admin" }, "orders.delete"));
+    });
+
+    await test("a page the saved table does not know takes its default", () => {
+        const saved = JSON.parse(sharedStore.raw().prepare("SELECT value FROM kv WHERE name = ?").get(roles.KV).value);
+        delete saved.staff.perms.sellers;
+        delete saved.staff.grants["stock.items"];
+        sharedStore.raw().prepare("UPDATE kv SET value = ? WHERE name = ?").run(JSON.stringify(saved), roles.KV);
+        assert.strictEqual(roles.table().staff.perms.sellers, "view");
+        assert.strictEqual(roles.table().staff.grants["stock.items"], true);
+    });
+
+    console.log("people");
+
+    await test("someone from before roles is staff, their ticked pages forgotten", () => {
+        const old = staff.getStaff(OLDIE);
+        assert.strictEqual(old.role, "staff");
+        assert.deepStrictEqual(old.perms, roles.of("staff").perms);
+        assert.ok(!old.grants.includes("orders.revenue"));
+        staff.remove(OLDIE);
+    });
+
+    await test("added by Discord ID with a role (staff unless said), with their name when the bot can see it", async () => {
         await rejects(() => staff.add({ userId: "lan" }), 400);
-        const lan = await staff.add({ userId: LAN, perms: { stock: "view", orders: "edit", vouchers: "none" }, note: "ca sáng" });
+        const lan = await staff.add({ userId: LAN, note: "ca sáng" });
         assert.strictEqual(lan.userTag, "lan");
-        assert.deepStrictEqual(lan.perms, { stock: "view", orders: "edit" });
+        assert.strictEqual(lan.role, "staff");
+        assert.deepStrictEqual(lan.perms, roles.of("staff").perms);
+        assert.match(lastLog().text, /panel access as \*\*Staff\*\*$/);
         await rejects(() => staff.add({ userId: LAN }), 409);
-        const minh = await staff.add({ userId: MINH });
+        const minh = await staff.add({ userId: MINH, role: "staff" });
         assert.strictEqual(minh.userTag, null);
-        assert.deepStrictEqual(minh.perms, {});
+        const arnto = await staff.add({ userId: ARNTO, role: "admin" });
+        assert.strictEqual(arnto.role, "admin");
+        assert.ok(arnto.grants.includes("orders.revenue"));
     });
 
-    await test("adding from someone else's access names them in the panel log", async () => {
-        const SRC = "700000000000000002";
-        const SAME = "700000000000000003";
-        const CHANGED = "700000000000000004";
-        const GONE = "700000000000000005";
-        const JUNK = "700000000000000006";
-        await staff.add({ userId: SRC, perms: { stock: "edit", orders: "view" }, grants: ["orders.revenue"] });
-        // The same pages in another order, and the same tick: "same as".
-        const same = await staff.add({ userId: SAME, perms: { orders: "view", stock: "edit" }, grants: ["orders.revenue"], copiedFrom: SRC });
-        assert.deepStrictEqual(same.grants, ["orders.revenue"]);
-        assert.match(lastLog().text, new RegExp(`gave \\*\\*${SAME}\\*\\* .* \\(same as \\*\\*${SRC}\\*\\*\\)$`));
-        // The tick taken off on the way: still from them, but changed.
-        await staff.add({ userId: CHANGED, perms: { orders: "view", stock: "edit" }, grants: [], copiedFrom: SRC });
-        assert.match(lastLog().text, new RegExp(`\\(started from \\*\\*${SRC}\\*\\*'s access\\)$`));
-        // copiedFrom only shapes the log: what is given is perms/grants as sent.
-        assert.deepStrictEqual(staff.getStaff(CHANGED).grants, []);
-        // A source removed meanwhile, or not an ID at all: the line just leaves it out.
-        await staff.add({ userId: GONE, perms: { stock: "view" }, copiedFrom: "700000000000000099" });
-        assert.doesNotMatch(lastLog().text, /same as|started from/);
-        await staff.add({ userId: JUNK, perms: { stock: "view" }, copiedFrom: "**everyone**" });
-        assert.doesNotMatch(lastLog().text, /same as|started from|everyone/);
-        for (const id of [SRC, SAME, CHANGED, GONE, JUNK]) staff.remove(id);
-    });
-
-    await test("only known pages and levels", async () => {
-        assert.throws(() => staff.update(LAN, { perms: { terminal: "edit" } }), /Unknown page/);
-        assert.throws(() => staff.update(LAN, { perms: { stock: "admin" } }), /view or edit/);
-        assert.throws(() => staff.update(KHACH, { perms: {} }), /Not a staff member/);
+    await test("only Admin or Staff are given by hand", async () => {
+        await rejects(() => staff.add({ userId: KHACH, role: "supporter" }), 400, /Admin or Staff/);
+        await rejects(() => staff.add({ userId: KHACH, role: "owner" }), 400);
+        assert.throws(() => staff.update(LAN, { role: "supporter" }), /Admin or Staff/);
+        assert.throws(() => staff.update(KHACH, { role: "staff" }), /Not an admin or staff member/);
+        logged.length = 0;
+        assert.strictEqual(staff.update(MINH, { role: "admin" }).role, "admin");
+        assert.match(lastLog().text, /made \*\*612880338590498816\*\* \*\*Admin\*\* \(was Staff\)/);
+        assert.strictEqual(staff.update(MINH, { role: "staff" }).role, "staff");
     });
 
     await test("view covers reads, edit covers everything", () => {
         const lan = staff.getStaff(LAN);
-        assert.ok(staff.can(lan, "stock", "GET"));
-        assert.ok(!staff.can(lan, "stock", "POST"));
-        assert.ok(staff.can(lan, "orders", "DELETE"));
-        assert.ok(!staff.can(lan, "supporters", "GET"));
+        assert.ok(staff.can(lan, "stock", "POST"));
+        assert.ok(staff.can(lan, "supporters", "GET"));
+        assert.ok(!staff.can(lan, "supporters", "POST"));
+        assert.ok(!staff.can(lan, "terminal", "GET"));
+        assert.ok(!hasGrant({ kind: "staff", staff: lan }, "orders.revenue"));
+        assert.ok(hasGrant({ kind: "staff", staff: staff.getStaff(ARNTO) }, "orders.revenue"));
     });
 
-    console.log("grants");
-
-    await test("a grant goes with its page", () => {
-        assert.deepStrictEqual(staff.getStaff(LAN).grants, []);
-        assert.throws(() => staff.update(LAN, { grants: ["orders.everything"] }), /Unknown grant/);
-        assert.throws(() => staff.update(LAN, { grants: "orders.revenue" }), /list/);
-        logged.length = 0;
-        const lan = staff.update(LAN, { grants: ["orders.revenue"] });
-        assert.deepStrictEqual(lan.grants, ["orders.revenue"]);
-        assert.ok(staff.has(lan, "orders.revenue"));
-        assert.match(lastLog().text, /Orders \(edit\) → .*Orders \(edit \+ see revenue\)/);
-        // Taking the page away takes the grant, and giving the page back does not bring it back.
-        assert.deepStrictEqual(staff.update(LAN, { perms: { stock: "view" } }).grants, []);
-        assert.deepStrictEqual(staff.update(LAN, { perms: { stock: "view", orders: "edit" } }).grants, []);
-        // Ticked for a page they do not have: nothing.
-        assert.deepStrictEqual(staff.update(MINH, { grants: ["orders.revenue"] }).grants, []);
-    });
-
-    await test("a grant stored without its page counts for nothing", () => {
-        sharedStore.raw().prepare("UPDATE staff SET grants = ? WHERE user_id = ?").run(JSON.stringify(["orders.revenue"]), MINH);
-        const minh = staff.getStaff(MINH);
-        assert.deepStrictEqual(minh.grants, []);
-        assert.ok(!staff.has(minh, "orders.revenue"));
-        assert.ok(!staff.has({ perms: { orders: "view" }, grants: ["nope"] }, "nope"));
-        assert.ok(!hasGrant({ kind: "staff", staff: minh }, "orders.revenue"));
-        assert.ok(hasGrant({ kind: "owner", username: "admin" }, "orders.revenue"));
+    await test("supporters come from the Supporters page, active ones only, the staff table winning", () => {
+        SUPPORTERS.set(SUP, { userId: SUP, userTag: null, active: true, joinedAt: 5 });
+        SUPPORTERS.set(KHACH, { userId: KHACH, userTag: "khach", active: false, joinedAt: 6 });
+        SUPPORTERS.set(LAN, { userId: LAN, userTag: "lan", active: true, joinedAt: 7 });
+        const sup = staff.getMember(SUP);
+        assert.strictEqual(sup.role, "supporter");
+        assert.deepStrictEqual(sup.perms, roles.of("supporter").perms);
+        assert.strictEqual(staff.getStaff(SUP), undefined);
+        assert.strictEqual(staff.getMember(KHACH), null);
+        assert.strictEqual(staff.getMember(LAN).role, "staff");
+        assert.deepStrictEqual(staff.supporterList().map((s) => s.userId), [SUP]);
+        SUPPORTERS.delete(LAN);
     });
 
     console.log("login");
@@ -271,9 +371,46 @@ const login = (userId, member, extra = {}) => {
         await rejects(() => login(KHACH), 403, /no access/);
     });
 
-    await test("the Staff role is required", async () => {
+    await test("staff need the Staff role", async () => {
         await rejects(() => login(LAN, { roles: ["123456789012345678"] }), 403, /Staff role/);
         await rejects(() => login(LAN, 404), 403, /not in the server/);
+    });
+
+    await test("admins need no Discord role, nor to be in the server", async () => {
+        const a = await login(ARNTO, { roles: [] }, { device: "deviceADMN0001" });
+        assert.strictEqual(identify(a.token).staff.role, "admin");
+        const b = await login(ARNTO, 404, { device: "deviceADMN0001" });
+        assert.strictEqual(identify(b.token).staff.role, "admin");
+        // Discord refusing the check stops anyone.
+        await rejects(() => login(ARNTO, 401), 403, /refused/);
+    });
+
+    await test("an active supporter signs in by themselves — in the server, no role needed", async () => {
+        await rejects(() => login(SUP, 404), 403, /shop's server/);
+        await rejects(() => login(KHACH, { roles: [STAFF_ROLE] }), 403, /no access/); // a supporter no more
+        logged.length = 0;
+        const out = await login(SUP, { roles: [] }, { device: "deviceSUPP0001" });
+        assert.strictEqual(out.staff.role, "supporter");
+        assert.match(lastLog().text, /signed in as Supporter/);
+        const who = identify(out.token);
+        assert.deepStrictEqual(who.staff.perms, roles.of("supporter").perms);
+        // No staff row: the name and avatar are kept on the session.
+        assert.strictEqual(staff.getStaff(SUP), undefined);
+        assert.strictEqual(who.staff.userTag, "u030");
+        assert.strictEqual(who.staff.avatar, "abc");
+        assert.ok(staff.supporterList()[0].online);
+        assert.ok(!staff.list().some((s) => s.userId === SUP));
+        // Pages: theirs to view, nothing to change.
+        assert.ok(call(pageAuth("orders"), { token: out.token }).passed);
+        assert.match(call(pageAuth("orders"), { token: out.token, method: "POST" }).res.body.error, /only view/);
+        assert.match(call(pageAuth("vouchers"), { token: out.token }).res.body.error, /no access/);
+        assert.ok(call(signedInAuth("tools"), { token: out.token }).passed);
+        assert.strictEqual(call(authMiddleware, { token: out.token }).res.statusCode, 403);
+        // Off the Supporters page: out on the next request.
+        SUPPORTERS.get(SUP).active = false;
+        assert.throws(() => identify(out.token), (e) => e.status === 401 && e.reason === "removed");
+        assert.match(staff.auditLog({ userId: SUP, limit: 5 }).map((a) => a.action).join(","), /login/);
+        SUPPORTERS.get(SUP).active = true;
     });
 
     await test("a code works once, and a wrong secret says so", async () => {
@@ -299,7 +436,8 @@ const login = (userId, member, extra = {}) => {
         const who = identify(lanToken);
         assert.strictEqual(who.kind, "staff");
         assert.strictEqual(who.staff.userId, LAN);
-        assert.deepStrictEqual(who.staff.perms, { stock: "view", orders: "edit" });
+        assert.strictEqual(who.staff.role, "staff");
+        assert.deepStrictEqual(who.staff.perms, roles.of("staff").perms);
         assert.strictEqual(who.staff.avatar, "abc");
         const decoded = jwt.decode(lanToken);
         assert.ok(decoded.exp - decoded.iat <= 12 * 3600);
@@ -308,7 +446,7 @@ const login = (userId, member, extra = {}) => {
     await test("sign-ins go to the panel log, a new device flagged", async () => {
         assert.strictEqual(logged.length, 1);
         assert.strictEqual(logged[0].kind, "staff");
-        assert.match(logged[0].text, /\*\*u914\*\* signed in · 🆕 \*\*new device\*\* · IP 203\.0\.113\.7/);
+        assert.match(logged[0].text, /\*\*u914\*\* signed in as Staff · 🆕 \*\*new device\*\* · IP 203\.0\.113\.7/);
         const again = await login(LAN, undefined, { device: "deviceBBBB2222" });
         assert.doesNotMatch(lastLog().text, /new device/);
         lanToken = again.token;
@@ -352,14 +490,16 @@ const login = (userId, member, extra = {}) => {
     });
 
     await test("view lets GET through and stops writes", () => {
-        assert.ok(call(pageAuth("stock"), { token: lanToken }).passed);
-        const w = call(pageAuth("stock"), { token: lanToken, method: "POST" });
+        assert.ok(call(pageAuth("supporters"), { token: lanToken }).passed);
+        const w = call(pageAuth("supporters"), { token: lanToken, method: "POST" });
         assert.ok(!w.passed);
         assert.strictEqual(w.res.statusCode, 403);
         assert.match(w.res.body.error, /only view/);
-        const other = call(pageAuth("supporters"), { token: lanToken });
+        roles.setRole("staff", { perms: { vouchers: "none" } });
+        const other = call(pageAuth("vouchers"), { token: lanToken });
         assert.strictEqual(other.res.statusCode, 403);
         assert.match(other.res.body.error, /no access/);
+        roles.resetRole("staff");
     });
 
     await test("the owner passes every page gate", () => {
@@ -383,15 +523,24 @@ const login = (userId, member, extra = {}) => {
         assert.deepStrictEqual(lastLog(), { kind: "staff", text: "**u914** · Orders · `POST /api/shop/orders/2612/done` → ✅ 200" });
     });
 
-    await test("permission changes apply to the very next request", () => {
-        staff.update(LAN, { perms: { stock: "edit" } });
+    await test("role changes apply to the very next request", () => {
         assert.ok(call(pageAuth("stock"), { token: lanToken, method: "POST" }).passed);
+        roles.setRole("staff", { perms: { stock: "view", orders: "none" } });
+        assert.strictEqual(call(pageAuth("stock"), { token: lanToken, method: "POST" }).res.statusCode, 403);
         assert.strictEqual(call(pageAuth("orders"), { token: lanToken }).res.statusCode, 403);
+        roles.resetRole("staff");
+        assert.ok(call(pageAuth("stock"), { token: lanToken, method: "POST" }).passed);
+        // And a new role for the person, too.
+        staff.update(LAN, { role: "admin" });
+        assert.ok(hasGrant(identify(lanToken), "orders.revenue"));
+        staff.update(LAN, { role: "staff" });
+        assert.ok(!hasGrant(identify(lanToken), "orders.revenue"));
     });
 
-    await test("Tools is open to everyone signed in — staff with no page too — and their writes are audited", async () => {
+    await test("Tools is open to everyone signed in — a role with no page too — and their writes are audited", async () => {
         const NOPAGE = "700000000000000002";
         await staff.add({ userId: NOPAGE });
+        roles.setRole("staff", { perms: Object.fromEntries(roles.PAGES.map((p) => [p.key, "none"])) });
         const { token } = await login(NOPAGE, undefined, { device: "deviceNNNN0001" });
         const me = identify(token);
         assert.deepStrictEqual(me.staff.perms, {});
@@ -407,7 +556,8 @@ const login = (userId, member, extra = {}) => {
         // Every other page stays shut, and Tools is nothing to give: it is not a page in perms.
         assert.strictEqual(call(pageAuth("stock"), { token }).res.statusCode, 403);
         assert.strictEqual(call(authMiddleware, { token }).res.statusCode, 403);
-        await rejects(async () => staff.update(NOPAGE, { perms: { tools: "edit" } }), 400, /Unknown page/);
+        assert.throws(() => roles.setRole("staff", { perms: { tools: "edit" } }), /Unknown page/);
+        roles.resetRole("staff");
         // The owner too; nobody signed out.
         const o = call(signedInAuth("tools"), { token: OWNER, method: "POST" });
         assert.ok(o.passed);
@@ -427,7 +577,6 @@ const login = (userId, member, extra = {}) => {
 
     await test("losing the Staff role signs them out at the next sweep", async () => {
         const { token } = await login(MINH, undefined, { device: "deviceMMMM0001" });
-        staff.update(MINH, { perms: { decors: "view" } });
         // Make both sessions due for a check.
         sharedStore.raw().prepare("UPDATE staff_sessions SET role_checked_at = 0 WHERE ended_at IS NULL").run();
         const minhAccess = [...discord.tokens.entries()].filter(([, v]) => v.user.id === MINH).at(-1)[1];
@@ -461,6 +610,34 @@ const login = (userId, member, extra = {}) => {
         assert.strictEqual(minh.endReason, "left_guild");
     });
 
+    await test("the re-check asks each role only for what it needs", async () => {
+        const admin = await login(ARNTO, { roles: [STAFF_ROLE] }, { device: "deviceADMN0001" });
+        const sup = await login(SUP, { roles: [STAFF_ROLE] }, { device: "deviceSUPP0001" });
+        const accessOf = (id) => [...discord.tokens.entries()].filter(([, v]) => v.user.id === id).at(-1)[1];
+        const sweepNow = async () => {
+            sharedStore.raw().prepare("UPDATE staff_sessions SET role_checked_at = 0 WHERE ended_at IS NULL").run();
+            const log = console.log;
+            console.log = () => {};
+            try { await staff.sweep(); } finally { console.log = log; }
+        };
+        // No Staff role: fine for an admin and a supporter.
+        accessOf(ARNTO).member = { roles: [] };
+        accessOf(SUP).member = { roles: [] };
+        await sweepNow();
+        assert.strictEqual(identify(admin.token).staff.role, "admin");
+        assert.strictEqual(identify(sup.token).staff.role, "supporter");
+        // Out of the server: the admin stays, the supporter goes.
+        accessOf(ARNTO).member = 404;
+        accessOf(SUP).member = 404;
+        await sweepNow();
+        assert.strictEqual(identify(admin.token).staff.role, "admin");
+        assert.throws(() => identify(sup.token), (e) => e.reason === "left_guild");
+        // Revoked: the panel cannot check them any more — even an admin goes.
+        accessOf(ARNTO).member = 401;
+        await sweepNow();
+        assert.throws(() => identify(admin.token), (e) => e.reason === "discord_revoked");
+    });
+
     await test("the owner can sign one session out", async () => {
         const { token } = await login(LAN, undefined, { device: "deviceBBBB2222" });
         const sid = jwt.decode(token).sid;
@@ -492,7 +669,7 @@ const login = (userId, member, extra = {}) => {
     });
 
     await test("a session row can't be borrowed by another user's token", async () => {
-        await staff.add({ userId: LAN, perms: { stock: "view" } });
+        await staff.add({ userId: LAN, role: "staff" });
         const { token } = await login(LAN, undefined, { device: "deviceBBBB2222" });
         const forged = jwt.sign({ kind: "staff", sub: MINH, sid: jwt.decode(token).sid }, process.env.JWT_SECRET);
         assert.throws(() => identify(forged), (e) => e.status === 401);
@@ -540,7 +717,7 @@ const login = (userId, member, extra = {}) => {
             assert.strictEqual(mine.body.revenue, 150000);
             assert.strictEqual(mine.body.bySeller.a.revenue, 100000);
 
-            staff.update(LAN, { perms: { orders: "view" }, grants: [] });
+            // Staff: no revenue by default.
             const { token } = await login(LAN, undefined, { device: "deviceBBBB2222" });
             const without = await stats(token);
             assert.strictEqual(without.status, 200);
@@ -548,14 +725,15 @@ const login = (userId, member, extra = {}) => {
             assert.strictEqual(without.body.total, 3);
             assert.deepStrictEqual(without.body.bySeller.a, { name: "ArnTo", total: 2, completed: 1 });
 
-            // Ticking it counts from the next request, no new sign-in needed.
-            staff.update(LAN, { grants: ["orders.revenue"] });
+            // Ticking it on the role counts from the next request, no new sign-in needed.
+            roles.setRole("staff", { grants: { "orders.revenue": true } });
             const withIt = await stats(token);
             assert.strictEqual(withIt.body.revenue, 150000);
             assert.strictEqual(withIt.body.bySeller.b.revenue, 50000);
 
-            staff.update(LAN, { perms: { stock: "view" } });
+            roles.setRole("staff", { perms: { orders: "none" } });
             assert.strictEqual((await stats(token)).status, 403);
+            roles.resetRole("staff");
         } finally {
             await new Promise((r) => server.close(r));
         }

@@ -1,13 +1,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Panel Settings → Staff: who else may use the panel, and which pages.
+//  Panel Settings → Access: who else may use the panel, and what each role may do.
 //
-//  Staff sign in with their own Discord account — there is no password to hand
-//  to someone else. Holding the Staff role in the server is required (checked
-//  at login and every 10 minutes); the panel never gives or takes that role.
-//  One session per person at a time; sign-ins (a new device flagged) and every
-//  change they make also go to the panel log channel (DISCORD_PANEL_LOG_WEBHOOK).
-//  Everything is enforced by the server
-//  (server/services/staffService.js, middleware/auth.js).
+//  Everyone but the owner signs in with their own Discord account — there is no
+//  password to hand to someone else. A person has a ROLE (user's design,
+//  2026-12-20), and the owner edits what each role may do in the table here:
+//    Admin      added by hand, no Discord role needed
+//    Staff      added by hand, needs the Staff role in the server (checked at
+//               login and every 10 minutes; the panel never gives or takes it)
+//    Supporter  every active supporter of the Supporters page, by themselves —
+//               they must be in the server
+//  Tools and User information are open to everyone signed in, so they are not
+//  in the table. One session per person at a time; sign-ins (a new device
+//  flagged) and every change they make also go to the panel log channel.
+//  Everything is enforced by the server (server/services/accessRoles.js,
+//  staffService.js, middleware/auth.js).
 // ─────────────────────────────────────────────────────────────────────────────
 import { useState, useEffect, useCallback, useMemo } from "react";
 import api from "../../api/client";
@@ -23,6 +29,8 @@ const LEVELS = [
     ["view", "View"],
     ["edit", "Edit"],
 ];
+const RANK = { none: 0, view: 1, edit: 2 };
+const ROLE_TONE = { admin: "info", staff: "success", supporter: "neutral" };
 
 const avatarUrl = (s) => (s.avatar ? `https://cdn.discordapp.com/avatars/${s.userId}/${s.avatar}.png?size=64` : null);
 
@@ -32,6 +40,32 @@ function Avatar({ s, size = 28 }) {
         <span style={{ width: size, height: size, borderRadius: "50%", background: "var(--bg-active)", display: "inline-flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0, fontSize: 12, fontWeight: 600 }}>
             {url ? <img src={url} alt="" style={{ width: "100%", height: "100%" }} /> : (s.userTag || "?")[0].toUpperCase()}
         </span>
+    );
+}
+
+function Person({ s }) {
+    return (
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <Avatar s={s} />
+            <div style={{ minWidth: 0 }}>
+                <div>{s.userTag || <span className="muted">not signed in yet</span>}</div>
+                <span className="cell-sub mono">{s.userId}{s.note ? ` · ${s.note}` : ""}</span>
+            </div>
+        </div>
+    );
+}
+
+function Online({ s }) {
+    return s.online ? (
+        <>
+            <StatusBadge tone="success">Signed in</StatusBadge>
+            <span className="cell-sub">since {fmtDate(s.online.since)}{s.online.ip ? ` · ${s.online.ip}` : ""}</span>
+        </>
+    ) : (
+        <>
+            <StatusBadge tone="neutral">Signed out</StatusBadge>
+            <span className="cell-sub">last login {fmtDate(s.lastLoginAt)}</span>
+        </>
     );
 }
 
@@ -61,7 +95,7 @@ function LoginSettings({ settings, onSaved }) {
         <Section
             icon="lock"
             title="Discord login"
-            hint="How staff sign in"
+            hint="How admins, staff and supporters sign in"
             actions={<StatusBadge tone={settings.configured ? "success" : "warning"}>{settings.configured ? "Ready" : "Not set up"}</StatusBadge>}
         >
             <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -86,10 +120,10 @@ function LoginSettings({ settings, onSaved }) {
                     <input className="input mono" value={d.redirectUri} onChange={(e) => set({ redirectUri: e.target.value.trim() })} placeholder="https://panel.thunderbolt.io.vn/auth/discord/callback" />
                 </Field>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 14 }}>
-                    <Field label="Server ID" hint="Where the Staff role is checked.">
+                    <Field label="Server ID" hint="The shop's server: supporters must be in it, staff must hold the Staff role there.">
                         <input className="input mono" value={d.guildId} onChange={(e) => set({ guildId: e.target.value.trim() })} />
                     </Field>
-                    <Field label="Staff role ID" hint="Required to sign in, never given or taken by the panel.">
+                    <Field label="Staff role ID" hint="Required for the Staff role to sign in, never given or taken by the panel.">
                         <input className="input mono" value={d.roleId} onChange={(e) => set({ roleId: e.target.value.trim() })} />
                     </Field>
                 </div>
@@ -103,11 +137,22 @@ function LoginSettings({ settings, onSaved }) {
     );
 }
 
-// ── Add / edit someone ───────────────────────────────────────────────────────
+// ── The role table ───────────────────────────────────────────────────────────
 
-// `grants` are the parts of a page held back unless ticked (server:
-// staffService.GRANTS); a tick shows under its page once that page is given.
-function PermsGrid({ pages, grants, perms, held, onChange, onGrant }) {
+const sameTable = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Every page × every role: None / View / Edit, and under a page the parts held
+ * back unless ticked (grants). A grant only counts with its page — at Edit for
+ * one that changes things — so its box is off until the page allows it.
+ */
+function RoleTable({ roles, pages, grants, table, defaults, onSaved }) {
+    const [draft, setDraft] = useState(table);
+    const [busy, setBusy] = useState("");
+    const [error, setError] = useState("");
+    const [confirm, setConfirm] = useState(null);
+    useEffect(() => setDraft(table), [table]);
+
     const sections = useMemo(() => {
         const out = [];
         for (const p of pages) {
@@ -118,83 +163,148 @@ function PermsGrid({ pages, grants, perms, held, onChange, onGrant }) {
         return out;
     }, [pages]);
 
+    const dirty = roles.filter((r) => !sameTable(draft[r.key], table[r.key]));
+    const setLevel = (role, page, level) => setDraft((d) => ({ ...d, [role]: { ...d[role], perms: { ...d[role].perms, [page]: level } } }));
+    const setGrant = (role, key, on) => setDraft((d) => ({ ...d, [role]: { ...d[role], grants: { ...d[role].grants, [key]: on } } }));
+
+    const save = async () => {
+        setBusy("save"); setError("");
+        try {
+            for (const r of dirty) await api.put(`/staff/roles/${r.key}`, draft[r.key]);
+            onSaved();
+        } catch (err) {
+            setError(errMsg(err, "Could not save the roles"));
+        } finally { setBusy(""); }
+    };
+
+    const reset = (role) =>
+        setConfirm({
+            title: `Reset ${role.label} to the default?`,
+            message: "Every page and tick of this role goes back to the panel's design. Everyone with the role gets it on their next request.",
+            confirmText: "Reset",
+            onConfirm: async () => {
+                setConfirm(null);
+                setBusy(role.key); setError("");
+                try {
+                    await api.post(`/staff/roles/${role.key}/reset`);
+                    onSaved();
+                } catch (err) {
+                    setError(errMsg(err, "Could not reset the role"));
+                } finally { setBusy(""); }
+            },
+        });
+
+    const cell = { textAlign: "center", padding: "6px 8px" };
     return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {sections.map((s) => (
-                <div key={s.label}>
-                    <p style={{ fontSize: 11, fontWeight: 500, color: "var(--text-dim)", margin: "0 0 6px" }}>{s.label}</p>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                        {s.pages.map((p) => (
-                            <div key={p.key}>
-                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                                    <span style={{ fontSize: 13 }}>{p.label}</span>
-                                    <div className="tab-bar">
-                                        {LEVELS.map(([k, label]) => (
-                                            <button
-                                                type="button"
-                                                key={k}
-                                                className={`tab-item ${(perms[p.key] || "none") === k ? "active" : ""}`}
-                                                onClick={() => onChange(p.key, k)}
-                                            >
-                                                {label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                {(perms[p.key] || "none") !== "none" &&
-                                    grants.filter((g) => g.page === p.key).map((g) => (
-                                        <label key={g.key} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--text-muted)", margin: "6px 0 0 12px", cursor: "pointer" }}>
-                                            <input type="checkbox" checked={held.includes(g.key)} onChange={(e) => onGrant(g.key, e.target.checked)} />
-                                            {g.label}
-                                            {g.hint && <span style={{ color: "var(--text-dim)" }}>— {g.hint}</span>}
-                                        </label>
-                                    ))}
-                            </div>
-                        ))}
-                    </div>
+        <Section
+            icon="shieldCheck"
+            title="Roles"
+            hint="What each role may do — a change counts on everyone's next request"
+            flush
+            actions={
+                <div style={{ display: "flex", gap: 8 }}>
+                    {dirty.length > 0 && <button className="btn-ghost btn-sm" onClick={() => setDraft(table)} disabled={!!busy}>Discard</button>}
+                    <button className="btn-primary btn-sm" onClick={save} disabled={!dirty.length || !!busy}>{busy === "save" ? "Saving…" : "Save"}</button>
                 </div>
-            ))}
-        </div>
+            }
+        >
+            {confirm && <ConfirmModal {...confirm} onCancel={() => setConfirm(null)} />}
+            {error && <div style={{ padding: "12px 16px 0" }}><Notice tone="danger">{error}</Notice></div>}
+            <DataTable
+                flush
+                minWidth={620}
+                columns={[
+                    "Page",
+                    ...roles.map((r) => ({
+                        label: (
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title={r.hint}>
+                                {r.label}
+                                {!sameTable(table[r.key], defaults[r.key]) && (
+                                    <button className="btn-ghost btn-sm" style={{ padding: "0 4px" }} title="Back to the default" disabled={!!busy} onClick={() => reset(r)}>
+                                        <Icon name="refresh" />
+                                    </button>
+                                )}
+                            </span>
+                        ),
+                        align: "center",
+                    })),
+                ]}
+            >
+                {sections.map((s) => [
+                    <tr key={`s-${s.label}`}>
+                        <td colSpan={roles.length + 1} style={{ fontSize: 11, fontWeight: 500, color: "var(--text-dim)", paddingTop: 12 }}>{s.label}</td>
+                    </tr>,
+                    ...s.pages.flatMap((p) => [
+                        <tr key={p.key}>
+                            <td>{p.label}</td>
+                            {roles.map((r) => {
+                                const v = draft[r.key]?.perms[p.key] || "none";
+                                return (
+                                    <td key={r.key} style={cell}>
+                                        <select
+                                            className="input"
+                                            style={{ width: "auto", padding: "3px 6px", fontSize: 12, color: v === "edit" ? "var(--accent-hover)" : v === "view" ? "var(--text)" : "var(--text-dim)" }}
+                                            value={v}
+                                            onChange={(e) => setLevel(r.key, p.key, e.target.value)}
+                                        >
+                                            {LEVELS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                                        </select>
+                                    </td>
+                                );
+                            })}
+                        </tr>,
+                        ...grants
+                            .filter((g) => g.page === p.key)
+                            .map((g) => (
+                                <tr key={g.key}>
+                                    <td style={{ paddingLeft: 24, fontSize: 12, color: "var(--text-muted)" }} title={g.hint}>
+                                        ↳ {g.label}
+                                        <span className="cell-sub">{g.hint}{g.edit ? " · needs Edit" : ""}</span>
+                                    </td>
+                                    {roles.map((r) => {
+                                        const level = draft[r.key]?.perms[p.key] || "none";
+                                        const allowed = RANK[level] >= (g.edit ? 2 : 1);
+                                        return (
+                                            <td key={r.key} style={cell}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={!!draft[r.key]?.grants[g.key] && allowed}
+                                                    disabled={!allowed}
+                                                    title={allowed ? "" : `Needs ${p.label} at ${g.edit ? "Edit" : "View"}`}
+                                                    onChange={(e) => setGrant(r.key, g.key, e.target.checked)}
+                                                />
+                                            </td>
+                                        );
+                                    })}
+                                </tr>
+                            )),
+                    ]),
+                ])}
+            </DataTable>
+            <p style={{ fontSize: 11, color: "var(--text-dim)", margin: 0, padding: "10px 16px 14px", lineHeight: 1.5 }}>
+                View: they see the page. Edit: they can also change it. The owner has everything; Tools and User information are open to everyone
+                signed in. Servers, Bots, Terminal, the network pages and Panel Settings stay yours.
+            </p>
+        </Section>
     );
 }
 
-const pageCount = (s) => {
-    const n = Object.keys(s.perms || {}).length;
-    return n === 1 ? "1 page" : `${n} pages`;
-};
+// ── Add / edit an admin or staff member ──────────────────────────────────────
 
-// Adding someone can start from another person's access ("Copy access from", or
-// Duplicate on their row): their pages, levels and ticks are filled in once and
-// can still be changed before adding — the two are separate from then on. The
-// note is theirs alone. A copied tick (See revenue) is called out, so the shop's
-// income is never handed on without the owner noticing.
-function StaffModal({ pages, grants, staff, member, copyFrom, onClose, onSaved }) {
+function MemberModal({ roles, member, onClose, onSaved }) {
     const adding = !member;
-    const [d, setD] = useState(() => {
-        const base = member || copyFrom;
-        return { userId: member?.userId || "", note: member?.note || "", perms: { ...(base?.perms || {}) }, grants: [...(base?.grants || [])], from: copyFrom?.userId || "" };
-    });
+    const [d, setD] = useState(() => ({ userId: member?.userId || "", role: member?.role || "staff", note: member?.note || "" }));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const set = (patch) => setD((cur) => ({ ...cur, ...patch }));
-    const perms = Object.fromEntries(Object.entries(d.perms).filter(([, v]) => v && v !== "none"));
-    // A grant whose page was set back to None goes with it (the server drops it too).
-    const held = d.grants.filter((k) => perms[grants.find((g) => g.key === k)?.page]);
-    const toggleGrant = (key, on) => setD((cur) => ({ ...cur, grants: on ? [...cur.grants.filter((k) => k !== key), key] : cur.grants.filter((k) => k !== key) }));
-
-    const source = d.from ? staff.find((s) => s.userId === d.from) : null;
-    const copiedGrants = source ? grants.filter((g) => held.includes(g.key) && source.grants?.includes(g.key)) : [];
-    const copyAccess = (userId) => {
-        const src = staff.find((s) => s.userId === userId);
-        setD((cur) => ({ ...cur, from: src ? userId : "", perms: { ...(src?.perms || {}) }, grants: [...(src?.grants || [])] }));
-    };
+    const choices = roles.filter((r) => r.key !== "supporter");
 
     const submit = async (e) => {
         e.preventDefault();
         setBusy(true); setError("");
         try {
-            if (adding) await api.post("/staff", { userId: d.userId.trim(), note: d.note, perms, grants: held, copiedFrom: source?.userId });
-            else await api.put(`/staff/${member.userId}`, { note: d.note, perms, grants: held });
+            if (adding) await api.post("/staff", { userId: d.userId.trim(), role: d.role, note: d.note });
+            else await api.put(`/staff/${member.userId}`, { role: d.role, note: d.note });
             onSaved();
         } catch (err) {
             setError(errMsg(err, "Could not save"));
@@ -203,46 +313,22 @@ function StaffModal({ pages, grants, staff, member, copyFrom, onClose, onSaved }
     };
 
     return (
-        <Modal title={adding ? "Give someone panel access" : `Access of ${member.userTag || member.userId}`} onClose={onClose} width={480}>
+        <Modal title={adding ? "Give someone panel access" : `Access of ${member.userTag || member.userId}`} onClose={onClose} width={440}>
             <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 {adding && (
-                    <Field label="Discord user ID" hint="They sign in with this Discord account, and need the Staff role in the server.">
+                    <Field label="Discord user ID" hint="They sign in with this Discord account.">
                         <input className="input mono" value={d.userId} onChange={(e) => set({ userId: e.target.value.trim() })} placeholder="953525563878948914" autoFocus />
                     </Field>
                 )}
-                {adding && staff.length > 0 && (
-                    <Field label="Copy access from" hint="Fills in their pages and ticks below. You can still change them before adding. The note is not copied.">
-                        <select className="input" value={d.from} onChange={(e) => copyAccess(e.target.value)}>
-                            <option value="">Nobody (start empty)</option>
-                            {staff.map((s) => (
-                                <option key={s.userId} value={s.userId}>{s.userTag || s.userId} · {pageCount(s)}</option>
-                            ))}
-                        </select>
-                    </Field>
-                )}
-                {copiedGrants.length > 0 && (
-                    <Notice tone="warning">
-                        Also copied from {source.userTag || source.userId}:{" "}
-                        {copiedGrants.map((g, i) => (
-                            <span key={g.key}>{i ? "; " : ""}<strong>{g.label}</strong>{g.hint ? ` — ${g.hint}` : ""}</span>
+                <Field label="Role" hint={choices.find((r) => r.key === d.role)?.hint}>
+                    <div className="tab-bar">
+                        {choices.map((r) => (
+                            <button type="button" key={r.key} className={`tab-item ${d.role === r.key ? "active" : ""}`} onClick={() => set({ role: r.key })}>
+                                {r.label}
+                            </button>
                         ))}
-                        . Untick {copiedGrants.length > 1 ? "them" : "it"} below if this person should not have {copiedGrants.length > 1 ? "them" : "it"}.
-                    </Notice>
-                )}
-                <div>
-                    <p style={{ fontSize: 12, fontWeight: 500, color: "var(--text-muted)", margin: "0 0 8px" }}>Pages</p>
-                    <PermsGrid
-                        pages={pages}
-                        grants={grants}
-                        perms={d.perms}
-                        held={held}
-                        onChange={(page, level) => setD((cur) => ({ ...cur, perms: { ...cur.perms, [page]: level } }))}
-                        onGrant={toggleGrant}
-                    />
-                    <p style={{ fontSize: 11, color: "var(--text-dim)", margin: "10px 0 0", lineHeight: 1.5 }}>
-                        View: they see the page. Edit: they can also change it. Servers, Bots, Terminal, the network pages and Panel Settings stay yours.
-                    </p>
-                </div>
+                    </div>
+                </Field>
                 <Field label="Note">
                     <input className="input" value={d.note} maxLength={300} onChange={(e) => set({ note: e.target.value })} />
                 </Field>
@@ -260,11 +346,11 @@ function StaffModal({ pages, grants, staff, member, copyFrom, onClose, onSaved }
 
 // ── Activity ─────────────────────────────────────────────────────────────────
 
-function Activity({ staff, refreshKey }) {
+function Activity({ people, refreshKey }) {
     const [who, setWho] = useState("");
     const [rows, setRows] = useState(null);
     const [error, setError] = useState("");
-    const names = useMemo(() => Object.fromEntries(staff.map((s) => [s.userId, s.userTag || s.userId])), [staff]);
+    const names = useMemo(() => Object.fromEntries(people.map((s) => [s.userId, s.userTag || s.userId])), [people]);
 
     useEffect(() => {
         api.get("/staff/audit", { params: { userId: who || undefined, limit: 100 } })
@@ -276,12 +362,12 @@ function Activity({ staff, refreshKey }) {
         <Section
             icon="history"
             title="Activity"
-            hint="Sign-ins and every change staff made, newest first"
+            hint="Sign-ins and every change they made, newest first"
             flush
             actions={
                 <select className="input" style={{ width: "auto", padding: "4px 8px", fontSize: 12 }} value={who} onChange={(e) => setWho(e.target.value)}>
                     <option value="">Everyone</option>
-                    {staff.map((s) => <option key={s.userId} value={s.userId}>{s.userTag || s.userId}</option>)}
+                    {people.map((s) => <option key={s.userId} value={s.userId}>{s.userTag || s.userId}</option>)}
                 </select>
             }
         >
@@ -315,9 +401,9 @@ function Activity({ staff, refreshKey }) {
 // ── The tab ──────────────────────────────────────────────────────────────────
 
 export default function StaffTab() {
-    const [data, setData] = useState(null); // { staff, pages, settings }
+    const [data, setData] = useState(null); // GET /staff
     const [error, setError] = useState("");
-    const [modal, setModal] = useState(null); // { member? } to edit, { copyFrom? } to add
+    const [modal, setModal] = useState(null); // { member? }
     const [confirm, setConfirm] = useState(null);
     const [refreshKey, setRefreshKey] = useState(0);
 
@@ -327,7 +413,7 @@ export default function StaffTab() {
             setData(d);
             setError("");
         } catch (err) {
-            setError(errMsg(err, "Could not load staff"));
+            setError(errMsg(err, "Could not load panel access"));
         }
     }, []);
 
@@ -339,8 +425,6 @@ export default function StaffTab() {
     }, [load]);
 
     const changed = () => { load(); setRefreshKey((k) => k + 1); };
-
-    const pageLabel = useMemo(() => Object.fromEntries((data?.pages || []).map((p) => [p.key, p.label])), [data]);
 
     const act = async (fn, fallback) => {
         try {
@@ -354,106 +438,95 @@ export default function StaffTab() {
     if (!data) {
         return <div style={{ padding: "16px 0", textAlign: "center", color: "var(--text-dim)", fontSize: 13 }}>{error || "Loading…"}</div>;
     }
-    const { staff, pages, grants, settings } = data;
+    const { staff, supporters, roles, table, defaults, pages, grants, settings } = data;
+    const roleLabel = Object.fromEntries(roles.map((r) => [r.key, r.label]));
+
+    const signOut = (s) => (
+        <button
+            className="btn-ghost btn-sm"
+            title="Sign this session out"
+            onClick={() => setConfirm({
+                title: `Sign ${s.userTag || s.userId} out?`,
+                message: "Their session ends now. They can sign in again with Discord unless they lose their access.",
+                confirmText: "Sign out",
+                onConfirm: () => act(() => api.delete(`/staff/sessions/${s.online.id}`), "Could not sign them out"),
+            })}
+        >
+            <Icon name="logout" />
+        </button>
+    );
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            {modal && <StaffModal pages={pages} grants={grants} staff={staff} member={modal.member} copyFrom={modal.copyFrom} onClose={() => setModal(null)} onSaved={() => { setModal(null); changed(); }} />}
+            {modal && <MemberModal roles={roles} member={modal.member} onClose={() => setModal(null)} onSaved={() => { setModal(null); changed(); }} />}
             {confirm && <ConfirmModal {...confirm} onCancel={() => setConfirm(null)} />}
 
             <LoginSettings settings={settings} onSaved={load} />
 
             {error && <Notice tone="danger">{error}</Notice>}
 
+            <RoleTable roles={roles} pages={pages} grants={grants} table={table} defaults={defaults} onSaved={load} />
+
             <Section
                 icon="users"
-                title="Staff"
-                hint="One session per person — signing in elsewhere ends the other one"
+                title="Admins and staff"
+                hint="Added by hand. One session per person — signing in elsewhere ends the other one"
                 flush
                 actions={<button className="btn-primary btn-sm" onClick={() => setModal({})}><Icon name="plus" /> Add</button>}
             >
                 {staff.length === 0 ? (
-                    <EmptyState compact icon="users" title="Nobody else yet" description="Add someone by their Discord user ID and pick the pages they may use." />
+                    <EmptyState compact icon="users" title="Nobody else yet" description="Add someone by their Discord user ID and pick their role." />
                 ) : (
-                    <DataTable flush columns={["Person", "Pages", "Status", ""]} minWidth={680}>
-                        {staff.map((s) => {
-                            const given = pages.filter((p) => s.perms[p.key]);
-                            return (
-                                <tr key={s.userId}>
-                                    <td>
-                                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                            <Avatar s={s} />
-                                            <div style={{ minWidth: 0 }}>
-                                                <div>{s.userTag || <span className="muted">not signed in yet</span>}</div>
-                                                <span className="cell-sub mono">{s.userId}{s.note ? ` · ${s.note}` : ""}</span>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td style={{ fontSize: 12 }}>
-                                        {given.length === 0 ? (
-                                            <span className="muted">No pages</span>
-                                        ) : (
-                                            given.map((p) => (
-                                                <span key={p.key} style={{ display: "inline-block", marginRight: 10 }}>
-                                                    {pageLabel[p.key]} <span style={{ color: s.perms[p.key] === "edit" ? "var(--accent-hover)" : "var(--text-dim)" }}>{s.perms[p.key]}</span>
-                                                    {grants.filter((g) => g.page === p.key && s.grants?.includes(g.key)).map((g) => (
-                                                        <span key={g.key} style={{ color: "var(--text-dim)" }}> + {g.label.toLowerCase()}</span>
-                                                    ))}
-                                                </span>
-                                            ))
-                                        )}
-                                    </td>
-                                    <td className="nowrap">
-                                        {s.online ? (
-                                            <>
-                                                <StatusBadge tone="success">Signed in</StatusBadge>
-                                                <span className="cell-sub">since {fmtDate(s.online.since)}{s.online.ip ? ` · ${s.online.ip}` : ""}</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <StatusBadge tone="neutral">Signed out</StatusBadge>
-                                                <span className="cell-sub">last login {fmtDate(s.lastLoginAt)}</span>
-                                            </>
-                                        )}
-                                    </td>
-                                    <td className="actions">
-                                        <button className="btn-ghost btn-sm" onClick={() => setModal({ member: s })} title="Pages and note"><Icon name="pencil" /></button>
-                                        <button className="btn-ghost btn-sm" onClick={() => setModal({ copyFrom: s })} title="Add someone with the same access"><Icon name="copy" /></button>
-                                        {s.online && (
-                                            <button
-                                                className="btn-ghost btn-sm"
-                                                title="Sign this session out"
-                                                onClick={() => setConfirm({
-                                                    title: `Sign ${s.userTag || s.userId} out?`,
-                                                    message: "Their session ends now. They can sign in again with Discord unless you also remove them.",
-                                                    confirmText: "Sign out",
-                                                    onConfirm: () => act(() => api.delete(`/staff/sessions/${s.online.id}`), "Could not sign them out"),
-                                                })}
-                                            >
-                                                <Icon name="logout" />
-                                            </button>
-                                        )}
-                                        <button
-                                            className="btn-ghost btn-sm"
-                                            title="Remove their access"
-                                            onClick={() => setConfirm({
-                                                title: `Remove ${s.userTag || s.userId}?`,
-                                                message: "Their session ends now and they can no longer sign in. Their activity stays in the log. Their Staff role in the server is not touched.",
-                                                confirmText: "Remove",
-                                                onConfirm: () => act(() => api.delete(`/staff/${s.userId}`), "Could not remove them"),
-                                            })}
-                                        >
-                                            <Icon name="trash" />
-                                        </button>
-                                    </td>
-                                </tr>
-                            );
-                        })}
+                    <DataTable flush columns={["Person", "Role", "Status", ""]} minWidth={620}>
+                        {staff.map((s) => (
+                            <tr key={s.userId}>
+                                <td><Person s={s} /></td>
+                                <td><StatusBadge tone={ROLE_TONE[s.role]}>{roleLabel[s.role] || s.role}</StatusBadge></td>
+                                <td className="nowrap"><Online s={s} /></td>
+                                <td className="actions">
+                                    <button className="btn-ghost btn-sm" onClick={() => setModal({ member: s })} title="Role and note"><Icon name="pencil" /></button>
+                                    {s.online && signOut(s)}
+                                    <button
+                                        className="btn-ghost btn-sm"
+                                        title="Remove their access"
+                                        onClick={() => setConfirm({
+                                            title: `Remove ${s.userTag || s.userId}?`,
+                                            message: "Their session ends now and they can no longer sign in — unless they are an active supporter, then they come back as a Supporter. Their activity stays in the log. Their Discord roles are not touched.",
+                                            confirmText: "Remove",
+                                            onConfirm: () => act(() => api.delete(`/staff/${s.userId}`), "Could not remove them"),
+                                        })}
+                                    >
+                                        <Icon name="trash" />
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
                     </DataTable>
                 )}
             </Section>
 
-            <Activity staff={staff} refreshKey={refreshKey} />
+            <Section
+                icon="users"
+                title="Supporters"
+                hint="Every active supporter of the Supporters page may sign in with the Supporter role — add or remove them there"
+                flush
+            >
+                {supporters.length === 0 ? (
+                    <EmptyState compact icon="users" title="No active supporters" description="Supporters added on the Supporters page show up here." />
+                ) : (
+                    <DataTable flush columns={["Person", "Status", ""]} minWidth={520}>
+                        {supporters.map((s) => (
+                            <tr key={s.userId}>
+                                <td><Person s={s} /></td>
+                                <td className="nowrap"><Online s={s} /></td>
+                                <td className="actions">{s.online && signOut(s)}</td>
+                            </tr>
+                        ))}
+                    </DataTable>
+                )}
+            </Section>
+
+            <Activity people={[...staff, ...supporters]} refreshKey={refreshKey} />
         </div>
     );
 }

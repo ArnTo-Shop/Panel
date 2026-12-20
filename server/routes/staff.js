@@ -1,13 +1,19 @@
 const express = require("express");
 const staffService = require("../services/staffService");
+const accessRoles = require("../services/accessRoles");
 
-// Staff access (services/staffService.js) — the owner's page, Panel Settings →
-// Staff. Mounted with authMiddleware: staff never reach these.
+// Panel access (services/staffService.js + services/accessRoles.js) — the
+// owner's page, Panel Settings → Access. Mounted with authMiddleware: nobody
+// signed in with Discord reaches these.
 //
-//   GET    /                      { staff, pages, grants, settings }
+//   GET    /                      { staff, supporters, roles, table, defaults, pages, openPages, grants, settings }
+//                                 staff = admins + staff (added by hand), supporters = active
+//                                 supporters who are not in the staff table
 //   PUT    /settings              { clientId, clientSecret, redirectUri, guildId, roleId }
-//   POST   /                      { userId, perms, grants?, note, copiedFrom? }  (copiedFrom: panel log only)
-//   PUT    /:userId               { perms?, grants?, note? }
+//   PUT    /roles/:role           { perms?: { page: none|view|edit }, grants?: { key: bool } }
+//   POST   /roles/:role/reset     back to the design's defaults
+//   POST   /                      { userId, role: admin|staff, note }
+//   PUT    /:userId               { role?, note? }
 //   DELETE /:userId               removes them and ends their session
 //   GET    /sessions?userId=      newest first
 //   DELETE /sessions/:id          signs that session out
@@ -24,8 +30,23 @@ const handle = (fn) => async (req, res) => {
     }
 };
 
-router.get("/", handle(() => ({ staff: staffService.list(), pages: staffService.PAGES, grants: staffService.GRANTS, settings: staffService.getSettings() })));
+router.get(
+    "/",
+    handle(() => ({
+        staff: staffService.list(),
+        supporters: staffService.supporterList(),
+        roles: accessRoles.ROLES,
+        table: accessRoles.table(),
+        defaults: accessRoles.defaults(),
+        pages: accessRoles.PAGES,
+        openPages: accessRoles.OPEN_PAGES,
+        grants: accessRoles.GRANTS,
+        settings: staffService.getSettings(),
+    })),
+);
 router.put("/settings", handle((req) => staffService.setSettings(req.body || {})));
+router.put("/roles/:role", handle((req) => accessRoles.setRole(req.params.role, req.body || {})));
+router.post("/roles/:role/reset", handle((req) => accessRoles.resetRole(req.params.role)));
 router.get("/sessions", handle((req) => staffService.sessions({ userId: req.query.userId, limit: req.query.limit })));
 router.delete("/sessions/:id", handle((req) => staffService.kick(req.params.id)));
 router.get("/audit", handle((req) => staffService.auditLog({ userId: req.query.userId, limit: req.query.limit, before: req.query.before })));
