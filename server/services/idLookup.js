@@ -223,8 +223,12 @@ const onPanel = async (id) => {
 
 // ── Lookup ───────────────────────────────────────────────────────────────────
 
-/** Everything about `rawId`: { id, snowflake, user, app, server, channel, panel, discord: { online, errors } }. */
-const lookup = async (rawId) => {
+/**
+ * Everything about `rawId`: { id, snowflake, user, app, server, channel, panel, discord: { online, errors } }.
+ * `panel: false` (staff — the Tools page is open to them) leaves out what the
+ * panel knows (their projects are the owner's Bots page): `panel` is null.
+ */
+const lookup = async (rawId, { panel: withPanel = true } = {}) => {
     const id = String(rawId ?? "").trim();
     if (!SNOWFLAKE.test(id)) throw _err("A Discord ID is a number of 17–20 digits");
     const snowflake = decode(id);
@@ -244,7 +248,7 @@ const lookup = async (rawId) => {
         client ? guard("user", () => findUser(client, id)) : null,
         client ? guard("server", () => findServer(client, id)) : null,
         client ? guard("channel", () => findChannel(client, id)) : null,
-        onPanel(id),
+        withPanel ? onPanel(id) : null,
     ]);
     // A bot's application; or an application ID that is no user at all (old bots have two IDs).
     const app = user?.bot || !user ? await findApp(id) : null;

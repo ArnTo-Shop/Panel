@@ -184,6 +184,13 @@ const rejects = async (fn, status, re) => {
         assert.match(r.panel[2].detail, /1 project: Khach Music$/);
     });
 
+    await test("staff (panel: false): where the panel uses the server is left out", async () => {
+        const r = await sl.lookup(MEMBER, { panel: false });
+        assert.strictEqual(r.panel, null);
+        assert.ok(r.server?.name);
+        assert.ok(!JSON.stringify(r).includes("Khach Music"));
+    });
+
     await test("a discoverable server: its preview", async () => {
         const r = await sl.lookup(PUBLIC);
         assert.deepStrictEqual(r.via, { member: false, preview: true, widget: "off", invite: null });

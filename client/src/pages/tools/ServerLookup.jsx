@@ -271,7 +271,8 @@ export default function ServerLookup() {
                             </div>
                         </Card>
                     )}
-                    {(r.exists !== false || r.panel.length > 0) && <PanelUse list={r.panel} />}
+                    {/* r.panel is null for staff: where the panel uses it is the owner's */}
+                    {r.panel && (r.exists !== false || r.panel.length > 0) && <PanelUse list={r.panel} />}
                     {r.discord.errors.length > 0 && <p style={{ ...MUTED, fontSize: 11.5 }}>Discord did not answer for: {r.discord.errors.join("; ")}</p>}
                 </>
             )}

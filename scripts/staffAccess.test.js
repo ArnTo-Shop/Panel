@@ -32,7 +32,7 @@ const sharedStore = require("../server/services/sharedStore");
 const discordBus = require("../server/services/discordBus");
 const panelLog = require("../server/services/panelLog");
 const staff = require("../server/services/staffService");
-const { authMiddleware, pageAuth, hasGrant, isOwnerToken, identify } = require("../server/middleware/auth");
+const { authMiddleware, pageAuth, signedInAuth, hasGrant, isOwnerToken, identify } = require("../server/middleware/auth");
 
 // ── Discord stub ─────────────────────────────────────────────────────────────
 const GUILD = "1103736775815471257";
@@ -387,6 +387,40 @@ const login = (userId, member, extra = {}) => {
         staff.update(LAN, { perms: { stock: "edit" } });
         assert.ok(call(pageAuth("stock"), { token: lanToken, method: "POST" }).passed);
         assert.strictEqual(call(pageAuth("orders"), { token: lanToken }).res.statusCode, 403);
+    });
+
+    await test("Tools is open to everyone signed in — staff with no page too — and their writes are audited", async () => {
+        const NOPAGE = "700000000000000002";
+        await staff.add({ userId: NOPAGE });
+        const { token } = await login(NOPAGE, undefined, { device: "deviceNNNN0001" });
+        const me = identify(token);
+        assert.deepStrictEqual(me.staff.perms, {});
+        const r = call(signedInAuth("tools"), { token, url: "/api/tools/fx/rates" });
+        assert.ok(r.passed);
+        assert.strictEqual(r.req.auth.kind, "staff");
+        assert.strictEqual(r.req.auth.staff.userId, NOPAGE);
+        const w = call(signedInAuth("tools"), { token, method: "POST", url: "/api/tools/webhook/lookup?x=1" });
+        assert.ok(w.passed);
+        w.finish();
+        assert.strictEqual(staff.auditLog({ userId: NOPAGE, limit: 1 })[0].action, "POST /api/tools/webhook/lookup");
+        assert.match(lastLog().text, / · Tools · `POST \/api\/tools\/webhook\/lookup` → ✅ 200$/);
+        // Every other page stays shut, and Tools is nothing to give: it is not a page in perms.
+        assert.strictEqual(call(pageAuth("stock"), { token }).res.statusCode, 403);
+        assert.strictEqual(call(authMiddleware, { token }).res.statusCode, 403);
+        await rejects(async () => staff.update(NOPAGE, { perms: { tools: "edit" } }), 400, /Unknown page/);
+        // The owner too; nobody signed out.
+        const o = call(signedInAuth("tools"), { token: OWNER, method: "POST" });
+        assert.ok(o.passed);
+        assert.strictEqual(o.req.auth.kind, "owner");
+        const none = call(signedInAuth("tools"), {});
+        assert.strictEqual(none.res.statusCode, 401);
+        assert.strictEqual(none.res.body.code, "AUTH_REQUIRED");
+        assert.strictEqual(call(signedInAuth("tools"), { token: "garbage" }).res.statusCode, 401);
+        // A session that ended is out of Tools too.
+        staff.logout(me.session.id);
+        const gone = call(signedInAuth("tools"), { token });
+        assert.strictEqual(gone.res.statusCode, 401);
+        assert.strictEqual(gone.res.body.reason, "logout");
     });
 
     console.log("ending sessions");

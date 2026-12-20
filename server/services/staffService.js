@@ -82,6 +82,14 @@ const PAGE_KEYS = new Set(PAGES.map((p) => p.key));
 const LEVELS = new Set(["view", "edit"]);
 
 /**
+ * Pages every signed-in user has — staff with no page at all included — so
+ * there is nothing to give: not in PAGES, never in perms. Mounted with
+ * signedInAuth (middleware/auth.js); the client lists them in
+ * context/access.js OPEN_PAGES. Tools: open to everyone (user, 2026-12-20).
+ */
+const OPEN_PAGES = [{ key: "tools", label: "Tools" }];
+
+/**
  * Parts of a page shown only to the people the owner ticks, on top of its
  * view/edit level — worth nothing without the page itself. Orders is why: staff
  * need the page to run orders, but its totals are the shop's income.
@@ -271,7 +279,8 @@ const cleanGrants = (grants, perms) => {
     return GRANTS.map((x) => x.key).filter((k) => grants.includes(k) && perms[GRANT_PAGE[k]]);
 };
 
-const PAGE_LABEL = Object.fromEntries(PAGES.map((p) => [p.key, p.label]));
+// OPEN_PAGES too: their staff writes are audited under the page's name.
+const PAGE_LABEL = Object.fromEntries([...PAGES, ...OPEN_PAGES].map((p) => [p.key, p.label]));
 const describePerms = (perms, grants = []) =>
     Object.entries(perms)
         .map(([k, v]) => {
@@ -698,6 +707,7 @@ const start = () => {
 
 module.exports = {
     PAGES,
+    OPEN_PAGES,
     GRANTS,
     END_REASONS,
     SESSION_TTL_MS,

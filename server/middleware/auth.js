@@ -22,6 +22,8 @@ const panelLog = require("../services/panelLog");
  * Deny by default: `authMiddleware` lets the OWNER through and nobody else.
  * Only the mounts that name a page with `pageAuth(page)` let staff in, and only
  * with that page in their permissions — "view" for GET, "edit" for the rest.
+ * `signedInAuth(page)` is the one exception: a page EVERY signed-in user has,
+ * whatever they were given (Tools — the user's choice, 2026-12-20).
  * A route someone forgets to classify therefore stays owner-only. The terminal
  * WebSocket and the bot log routes, which read the token themselves, use
  * isOwnerToken().
@@ -151,6 +153,20 @@ const authMiddleware = (req, res, next) => {
     next();
 };
 
+/** A staff write, into the audit log (and its line in the panel log) once it is answered. */
+const auditStaff = (req, res, who, page) => {
+    if (READS.has(req.method)) return;
+    const action = `${req.method} ${req.originalUrl.split("?")[0]}`;
+    const ip = clientIp(req);
+    res.on("finish", () => {
+        try {
+            staffService.audit({ userId: who.staff.userId, sessionId: who.session.id, action, status: res.statusCode, ip, page });
+        } catch (err) {
+            console.error(`[Staff] Audit write failed: ${err.message}`);
+        }
+    });
+};
+
 /** The owner, or staff holding `page` ("view" covers reads, "edit" everything). Staff writes are audited. */
 const pageAuth = (page) => (req, res, next) => {
     let who;
@@ -172,17 +188,27 @@ const pageAuth = (page) => (req, res, next) => {
             code: FORBIDDEN,
         });
     }
-    if (!READS.has(req.method)) {
-        const action = `${req.method} ${req.originalUrl.split("?")[0]}`;
-        const ip = clientIp(req);
-        res.on("finish", () => {
-            try {
-                staffService.audit({ userId: who.staff.userId, sessionId: who.session.id, action, status: res.statusCode, ip, page });
-            } catch (err) {
-                console.error(`[Staff] Audit write failed: ${err.message}`);
-            }
-        });
+    auditStaff(req, res, who, page);
+    next();
+};
+
+/**
+ * Anyone signed in — the owner, and every staff member whatever pages they
+ * hold, none included. For a page that is open to everyone who can use the
+ * panel (staffService.OPEN_PAGES: Tools). Staff writes are audited under `page`.
+ * What such a page shows of the owner's own data stays the owner's: the route
+ * looks at req.auth.kind for that part.
+ */
+const signedInAuth = (page) => (req, res, next) => {
+    let who;
+    try {
+        who = authenticate(req);
+    } catch (err) {
+        return deny401(res, err);
     }
+    req.auth = who;
+    if (who.kind === "owner") auditCli(req, res, who);
+    else auditStaff(req, res, who, page);
     next();
 };
 
@@ -219,6 +245,7 @@ const isOwnerToken = (token, req) => !!ownerOf(token, req);
 module.exports = {
     authMiddleware,
     pageAuth,
+    signedInAuth,
     hasGrant,
     identify,
     authenticate,

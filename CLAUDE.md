@@ -102,7 +102,8 @@ người dùng nói rõ trong chat.
     - Trang CTV hiển thị tên **Resellers**. Code mới hay sửa một trang: không để lọt chuỗi tiếng Việt nào
       ra UI — grep ký tự có dấu trong phần đã đụng trước khi commit.
 30. Trang staff được cấp: key phải có ở **cả** `server/services/staffService.js` `PAGES` và
-    `client/src/context/access.js` `STAFF_PAGES`, route mount bằng `pageAuth("<key>")`. Thao tác cho không
+    `client/src/context/access.js` `STAFF_PAGES`, route mount bằng `pageAuth("<key>")` (trang mở cho mọi người đăng
+    nhập — hiện chỉ Tools — nằm ở `OPEN_PAGES` của cả hai file, mount bằng `signedInAuth`). Thao tác cho không
     / tốn tiền (đơn miễn phí…) = **owner only** (`req.auth.kind === "owner"`, client `useAuth().isOwner`).
 31. Output Discord của panel → `panelLog.add(kind, text)`. `DISCORD_ALERT_WEBHOOK` chỉ dành cho cảnh báo
     hết hạn / nhắc gia hạn của khách (có thể khách thấy) — không bao giờ IP, lỗi, log ở đó.
@@ -389,7 +390,13 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   (trên Discord hay nút trên panel) = **không bao giờ cấp lại**, kể cả khi mua mới, tới khi bấm Allow again. Người được
   cấp tay mà không phải khách thì không đụng. Phần Discord do bot ArnTo-Shop làm qua bus `role.members` / `role.set`.
 - **Tools** (2026-12-01): tính năng nhỏ lẻ nằm trong **Extras → Tools** (`/tools`), mỗi tool một dòng trong
-  `client/src/pages/tools/registry.js` — không thêm trang/mục sidebar riêng. Owner only (chưa có staff key).
+  `client/src/pages/tools/registry.js` — không thêm trang/mục sidebar riêng. **Mở cho mọi người đăng nhập được panel**
+  (2026-12-20, trước đó owner only) — kể cả staff chưa được cấp trang nào (họ vào thẳng Tools): Tools là trang mở
+  (`OPEN_PAGES` ở `staffService.js` + `client/src/context/access.js`, route `signedInAuth("tools")`), không có gì để tick
+  trên trang Staff; thao tác ghi của staff vẫn vào audit. Thứ chỉ owner được thấy vẫn của owner: phần "On this panel" của
+  Discord ID / Webhook / Server lookup (project, `.env`, settings) không gửi cho staff; mỗi staff chỉ thấy/xoá lượt tải
+  video của mình, owner thấy hết kèm tên người tải. Tool mới không được để lộ dữ liệu trang chỉ-owner cho staff — kiểm
+  `req.auth.kind` ở server.
   Trang có ô tìm kiếm theo tên/mô tả/`keywords` (từ khoá không hiển thị, được viết tiếng Việt không dấu); phần
   con của một tool (vd từng codec của Encode / Decode) khai báo trong `variants` để tìm ra riêng.
   **Tool không lưu dữ liệu gì** (2026-12-06): không `localStorage`/`sessionStorage`, không lịch sử, không "nhớ lần trước" —

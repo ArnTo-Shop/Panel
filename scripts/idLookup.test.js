@@ -240,25 +240,38 @@ const rejects = async (fn, status, re) => {
         }
     });
 
-    await test("route: GET /discord-id/:id", async () => {
+    await test("staff (panel: false): Discord's part only — what the panel knows is the owner's", async () => {
+        const r = await ids.lookup(USER, { panel: false });
+        assert.strictEqual(r.panel, null);
+        assert.strictEqual(r.user.username, "khach");
+    });
+
+    await test("route: GET /discord-id/:id — the panel part for the owner only", async () => {
         const app = express();
-        app.use("/api/tools", panel);
+        // signedInAuth's stand-in: staff when x-test-as says so, else the owner.
+        app.use("/api/tools", (req, res, next) => ((req.auth = req.headers["x-test-as"] ? { kind: "staff", staff: { userId: "953525563878948914" } } : { kind: "owner" }), next()), panel);
         const server = await new Promise((res) => {
             const s = app.listen(0, () => res(s));
         });
-        const get = (p) =>
+        const get = (p, staff = false) =>
             new Promise((resolve, reject) => {
-                http.get({ port: server.address().port, path: p }, (res) => {
+                http.get({ port: server.address().port, path: p, headers: staff ? { "x-test-as": "staff" } : {} }, (res) => {
                     let b = "";
                     res.on("data", (c) => (b += c));
                     res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(b) }));
                 }).on("error", reject);
             });
         const ok = await get(`/api/tools/discord-id/${USER}`);
+        const asStaff = await get(`/api/tools/discord-id/${USER}`, true);
         const bad = await get("/api/tools/discord-id/123");
         server.close();
         assert.strictEqual(ok.status, 200);
         assert.strictEqual(ok.json.user.username, "khach");
+        assert.deepStrictEqual(ok.json.panel.projects, [{ id: "p1", name: "Khach Music", type: "bot", as: "owner" }]);
+        assert.strictEqual(asStaff.status, 200);
+        assert.strictEqual(asStaff.json.user.username, "khach");
+        assert.strictEqual(asStaff.json.panel, null);
+        assert.ok(!JSON.stringify(asStaff.json).includes("Khach Music"));
         assert.strictEqual(bad.status, 400);
         assert.match(bad.json.error, /17–20 digits/);
     });

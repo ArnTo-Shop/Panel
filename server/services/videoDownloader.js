@@ -7,8 +7,13 @@
 //  failed | cancelled, at most MAX_RUNNING at once. The file waits in
 //  data/tools/downloads/<job> for KEEP_MS, then it is deleted. The browser
 //  fetches it with a ticket in the URL (a plain link cannot carry the
-//  Authorization header), handed out only through the owner-only job routes,
-//  and good for that one file.
+//  Authorization header), handed out only through the job routes, and good for
+//  that one file.
+//
+//  Tools is open to staff too (user, 2026-12-20): each job remembers who
+//  started it. A staff member lists, opens and removes only their own; the
+//  owner sees every job, with who started it. The queue (MAX_RUNNING) and the
+//  list (MAX_JOBS_LISTED) are shared — it is one machine.
 //
 //  Sites that refuse the panel's own IP (YouTube's "confirm you're not a bot")
 //  are asked again through the Proxy Pool, feature "download" (the user's
@@ -342,7 +347,19 @@ const aborts = new Map(); // id → the AbortController of a direct download
 const queue = [];
 let active = 0;
 
-const shapeJob = (j) => ({
+/**
+ * Who a request is (middleware/auth.js req.auth) as a job's `by`: the owner, or
+ * a staff member by Discord ID. No `who` = the owner (tests, internal calls).
+ */
+const byOf = (who) =>
+    who?.kind === "staff" ? { kind: "staff", userId: String(who.staff?.userId || ""), name: who.staff?.userTag || null } : { kind: "owner" };
+/** May `who` see (and remove) this job? The owner: all of them. Staff: their own. */
+const mine = (j, who) => {
+    const by = byOf(who);
+    return by.kind === "owner" || (j.by?.kind === "staff" && !!by.userId && j.by.userId === by.userId);
+};
+
+const shapeJob = (j, who) => ({
     id: j.id,
     url: j.url,
     title: j.title,
@@ -354,19 +371,23 @@ const shapeJob = (j) => ({
     via: j.via,
     error: j.error,
     file: j.file ? { name: j.file.name, size: j.file.size, ext: j.file.ext } : null,
-    // Only the owner-only job routes hand this out; it opens this one file.
+    // Only the job routes hand this out, to whoever may see the job; it opens this one file.
     downloadUrl: j.status === "done" && j.file ? `/api/tools/video/file/${j.id}?t=${j.ticket}` : null,
     createdAt: j.createdAt,
     finishedAt: j.finishedAt,
     expiresAt: j.finishedAt && j.status === "done" ? j.finishedAt + KEEP_MS : null,
+    // Who started it — for the owner, on a staff member's job; null otherwise.
+    by: byOf(who).kind === "owner" && j.by?.kind === "staff" ? j.by.name || j.by.userId : null,
 });
 
-const list = () => [...jobs.values()].reverse().map(shapeJob);
-const get = (id) => {
+const list = (who) => [...jobs.values()].reverse().filter((j) => mine(j, who)).map((j) => shapeJob(j, who));
+/** Someone else's job answers like a missing one: staff do not learn it exists. */
+const own = (id, who, gone) => {
     const j = jobs.get(id);
-    if (!j) throw _err("No such download (finished files are deleted after an hour)", 404);
-    return shapeJob(j);
+    if (!j || !mine(j, who)) throw _err(gone, 404);
+    return j;
 };
+const get = (id, who) => shapeJob(own(id, who, "No such download (finished files are deleted after an hour)"), who);
 
 const removeFiles = (j) => fs.rmSync(path.join(bins.DOWNLOADS, j.id), { recursive: true, force: true });
 
@@ -651,8 +672,8 @@ const freeBytes = () => {
     }
 };
 
-/** A new download. `info` = { title, site } from the probe, only for its name. */
-const create = async (body = {}) => {
+/** A new download. `info` = { title, site } from the probe, only for its name. `who` started it. */
+const create = async (body = {}, who) => {
     const url = checkUrl(body.url);
     await bins.ensure();
     fs.mkdirSync(bins.DOWNLOADS, { recursive: true });
@@ -674,13 +695,14 @@ const create = async (body = {}) => {
         error: null,
         file: null,
         ticket: null,
+        by: byOf(who),
         createdAt: Date.now(),
         finishedAt: null,
     };
-    return enqueue(j);
+    return enqueue(j, who);
 };
 
-const enqueue = (j) => {
+const enqueue = (j, who) => {
     jobs.set(j.id, j);
     // Keep the list short: drop the oldest finished ones (and their files).
     for (const old of [...jobs.values()]) {
@@ -692,14 +714,14 @@ const enqueue = (j) => {
     }
     queue.push(j);
     pump();
-    return shapeJob(j);
+    return shapeJob(j, who);
 };
 
 /**
  * A download of links read out of a page source: { parts: [{ url, kind }],
  * title, label }. kind = av (one MP4 with sound) | video | audio.
  */
-const createDirect = async (body = {}) => {
+const createDirect = async (body = {}, who) => {
     const parts = checkParts(body.parts);
     if (parts.length === 2) await bins.ensure(); // ffmpeg joins them
     fs.mkdirSync(bins.DOWNLOADS, { recursive: true });
@@ -722,15 +744,15 @@ const createDirect = async (body = {}) => {
         error: null,
         file: null,
         ticket: null,
+        by: byOf(who),
         createdAt: Date.now(),
         finishedAt: null,
-    });
+    }, who);
 };
 
-/** Stop a download, or forget a finished one (its file goes too). */
-const remove = (id) => {
-    const j = jobs.get(id);
-    if (!j) throw _err("No such download", 404);
+/** Stop a download, or forget a finished one (its file goes too). Staff: their own only. */
+const remove = (id, who) => {
+    const j = own(id, who, "No such download");
     if (j.status === "queued" || j.status === "downloading" || j.status === "processing") {
         j.status = "cancelled";
         j.error = "Cancelled";
@@ -740,7 +762,7 @@ const remove = (id) => {
             j.finishedAt = Date.now();
             removeFiles(j);
         }
-        return shapeJob(j);
+        return shapeJob(j, who);
     }
     removeFiles(j);
     jobs.delete(id);

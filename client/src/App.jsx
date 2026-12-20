@@ -1,10 +1,9 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { pageForPath, homeFor } from "./context/access";
+import { pageForPath, homeFor, accessTo } from "./context/access";
 import { DataProvider } from "./context/DataContext";
 import Login from "./pages/Login";
 import DiscordCallback from "./pages/DiscordCallback";
-import NoAccess from "./pages/NoAccess";
 import SystemsPage from "./pages/SystemsPage";
 import Dashboard from "./pages/Dashboard";
 import SitesPage from "./pages/SitesPage";
@@ -53,28 +52,17 @@ function Spinner() {
 
 /**
  * Logged in, and allowed here. The owner goes everywhere. Staff only reach the
- * pages they were given (context/access.js): any other URL — Servers, Bots,
- * Terminal, Settings… — sends them to their first page. The server enforces
- * the same thing on every request; this only keeps them off dead ends.
+ * pages they were given, and the ones open to all — Tools (context/access.js):
+ * any other URL — Servers, Bots, Terminal, Settings… — sends them to their
+ * first page, Tools when they have none. The server enforces the same thing on
+ * every request; this only keeps them off dead ends.
  */
 function PrivateRoute({ children }) {
     const { user, loading } = useAuth();
     const { pathname } = useLocation();
     if (loading) return <Spinner />;
     if (!user) return <Navigate to="/login" replace />;
-    if (user.kind === "staff") {
-        const page = pageForPath(pathname);
-        if (!page || !user.perms[page]) return <Navigate to={homeFor(user)} replace />;
-    }
-    return children;
-}
-
-/** Signed in, but no page given yet (staff). */
-function SignedIn({ children }) {
-    const { user, loading } = useAuth();
-    if (loading) return <Spinner />;
-    if (!user) return <Navigate to="/login" replace />;
-    if (user.kind === "owner" || homeFor(user) !== "/no-access") return <Navigate to={homeFor(user)} replace />;
+    if (user.kind === "staff" && !accessTo(user, pageForPath(pathname))) return <Navigate to={homeFor(user)} replace />;
     return children;
 }
 
@@ -87,7 +75,6 @@ export default function App() {
                         <Route path="/login" element={<Login />} />
                         {/* Discord → the launcher → here, with ?code&state (staff sign-in). */}
                         <Route path="/auth/discord/callback" element={<DiscordCallback />} />
-                        <Route path="/no-access" element={<SignedIn><NoAccess /></SignedIn>} />
                         <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
                             <Route index element={<Navigate to="/systems" replace />} />
                             <Route path="bots"          element={<Dashboard />} />

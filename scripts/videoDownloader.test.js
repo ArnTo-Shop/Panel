@@ -384,6 +384,44 @@ const YT = {
         await rejects(async () => video.get(j.id), 404);
     });
 
+    // Tools is open to staff (user, 2026-12-20): who started a job decides who sees it.
+    const LAN = { kind: "staff", staff: { userId: "953525563878948914", userTag: "lan" }, session: { id: 1 } };
+    const MINH = { kind: "staff", staff: { userId: "612880338590498816", userTag: null }, session: { id: 2 } };
+    const OWNER = { kind: "owner", username: "admin" };
+
+    await test("download: staff see and remove only their own; the owner sees all, with who", async () => {
+        jobScript = finishWith("media.mp3");
+        const mk = (title, who) => video.create({ url: "https://www.tiktok.com/@a/video/1", title, kind: "audio" }, who);
+        const a = await mk("lan's", LAN);
+        const b = await mk("minh's", MINH);
+        const o = await mk("owner's", OWNER);
+        await waitFor(() => [a, b, o].every((x) => video.get(x.id).status === "done"));
+        assert.strictEqual(a.by, null, "the one who started it is not told it was them");
+        const ids = (who) => video.list(who).map((j) => j.id);
+        assert.deepStrictEqual(ids(LAN), [a.id]);
+        assert.deepStrictEqual(ids(MINH), [b.id]);
+        assert.ok([a.id, b.id, o.id].every((id) => ids(OWNER).includes(id)));
+        assert.ok(ids(OWNER).includes(doneJob.id), "jobs from before (no who) are the owner's");
+        assert.deepStrictEqual(ids(undefined), ids(OWNER));
+        const byOwner = Object.fromEntries(video.list(OWNER).map((j) => [j.id, j.by]));
+        assert.strictEqual(byOwner[a.id], "lan");
+        assert.strictEqual(byOwner[b.id], MINH.staff.userId); // no tag yet: the ID
+        assert.strictEqual(byOwner[o.id], null);
+        assert.strictEqual(video.get(a.id, LAN).by, null);
+        assert.ok(video.get(a.id, LAN).downloadUrl);
+        // Someone else's job is no job at all, for reading and for removing.
+        await rejects(async () => video.get(b.id, LAN), 404);
+        await rejects(async () => video.get(o.id, LAN), 404);
+        await rejects(async () => video.remove(b.id, LAN), 404);
+        assert.strictEqual(video.get(b.id, OWNER).status, "done");
+        // A staff identity without an ID owns nothing.
+        assert.deepStrictEqual(video.list({ kind: "staff", staff: {} }), []);
+        assert.deepStrictEqual(video.remove(a.id, LAN), { removed: true });
+        assert.deepStrictEqual(video.remove(b.id, OWNER), { removed: true });
+        assert.deepStrictEqual(ids(MINH), []);
+        video.remove(o.id, OWNER);
+    });
+
     await test("download: failures say why and leave nothing", async () => {
         let dir = null;
         jobScript = (child, args, d) => {
@@ -497,15 +535,18 @@ const YT = {
     const app = express();
     app.use(express.json());
     app.use("/api/tools/video/file", videoFile);
-    app.use("/api/tools", panel);
+    // signedInAuth's stand-in: the owner, or the staff member named in x-test-as.
+    const AS = { lan: LAN, minh: MINH };
+    app.use("/api/tools", (req, res, next) => ((req.auth = AS[req.headers["x-test-as"]] || OWNER), next()), panel);
     const server = await new Promise((res) => {
         const s = app.listen(0, () => res(s));
     });
     const { port } = server.address();
-    const call = (method, p, body) =>
+    const call = (method, p, body, as) =>
         new Promise((resolve, reject) => {
             const data = body ? JSON.stringify(body) : null;
-            const req = http.request({ port, path: p, method, headers: data ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } : {} }, (res) => {
+            const headers = { ...(data ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } : {}), ...(as ? { "x-test-as": as } : {}) };
+            const req = http.request({ port, path: p, method, headers }, (res) => {
                 const chunks = [];
                 res.on("data", (c) => chunks.push(c));
                 res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, raw: Buffer.concat(chunks) }));
@@ -543,6 +584,26 @@ const YT = {
         const direct = await call("POST", "/api/tools/video/direct", { parts: [{ url: "https://evil.example/v.mp4", kind: "av" }] });
         assert.strictEqual(direct.status, 400);
         assert.match(JSON.parse(direct.raw).error, /fbcdn\.net/);
+    });
+
+    await test("route: a staff member's jobs are theirs; the owner's list names them", async () => {
+        jobScript = finishWith("media.mp3");
+        const made = await call("POST", "/api/tools/video/jobs", { url: "https://www.tiktok.com/@a/video/1", title: "from lan", kind: "audio" }, "lan");
+        assert.strictEqual(made.status, 200);
+        const id = JSON.parse(made.raw).id;
+        await waitFor(() => video.get(id).status === "done");
+        const lan = JSON.parse((await call("GET", "/api/tools/video/jobs", null, "lan")).raw);
+        assert.deepStrictEqual(lan.map((j) => j.id), [id]);
+        assert.strictEqual(lan[0].by, null);
+        assert.strictEqual(JSON.parse((await call("GET", "/api/tools/video/jobs", null, "minh")).raw).length, 0);
+        assert.strictEqual((await call("GET", `/api/tools/video/jobs/${id}`, null, "minh")).status, 404);
+        assert.strictEqual((await call("DELETE", `/api/tools/video/jobs/${id}`, null, "minh")).status, 404);
+        const owner = JSON.parse((await call("GET", "/api/tools/video/jobs")).raw);
+        assert.strictEqual(owner.find((j) => j.id === id).by, "lan");
+        assert.ok(owner.length > 1);
+        // The file itself still opens with its ticket alone (a plain link carries no login).
+        assert.strictEqual((await call("GET", lan[0].downloadUrl)).status, 200);
+        assert.strictEqual((await call("DELETE", `/api/tools/video/jobs/${id}`, null, "lan")).status, 200);
     });
 
     await test("fence: downloads are killed and data/tools is wiped", async () => {

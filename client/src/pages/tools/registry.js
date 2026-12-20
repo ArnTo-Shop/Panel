@@ -16,12 +16,16 @@
 //                                     // the tool the search lists on their own
 //      component: lazy(() => import("./WordCount")),
 //    }
-//  A tool that needs the server gets its own router (/api/tools/<id>) mounted
-//  with authMiddleware.
+//  A tool that needs the server adds its routes to server/routes/tools.js
+//  (/api/tools/<id>, mounted with signedInAuth).
 //
-//  Owner only for now: /tools has no staff key, so staff never see the section
-//  (context/access.js). A tool staff should use needs a key in BOTH
-//  context/access.js STAFF_PAGES and server/services/staffService.js PAGES.
+//  Open to everyone who can sign in to the panel, staff with no page included
+//  (user, 2026-12-20): /tools is an OPEN_PAGE (context/access.js and
+//  server/services/staffService.js), nothing to tick per person. So a tool
+//  must not show staff what only the owner may see — the server checks
+//  req.auth.kind for that part (the lookups' "On this panel", others'
+//  downloads); an owner-only action needs that check on the server, not just a
+//  hidden button.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { lazy } from "react";

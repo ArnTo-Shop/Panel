@@ -108,7 +108,8 @@ const NAV_SECTIONS = [
     },
     {
         // Small features live behind this one entry (pages/tools/registry.js),
-        // so adding one never grows the sidebar. Owner only for now.
+        // so adding one never grows the sidebar. Open to everyone signed in,
+        // staff included (context/access.js OPEN_PAGES).
         id: "extras",
         label: "Extras",
         items: [

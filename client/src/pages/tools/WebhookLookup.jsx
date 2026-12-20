@@ -209,7 +209,8 @@ export default function WebhookLookup() {
                     {r.thread && !r.thread.hidden && <ChannelCard c={r.thread} title="Thread" />}
                     {r.creator && <UserCard u={r.creator} title="Made by" />}
                     {r.app && <AppCard app={r.app} />}
-                    <PanelUse list={r.panel} />
+                    {/* null for staff: where the panel uses it is the owner's */}
+                    {r.panel && <PanelUse list={r.panel} />}
                     {r.discord.errors.length > 0 && <p style={{ ...MUTED, fontSize: 11.5 }}>Discord did not answer for: {r.discord.errors.join("; ")}</p>}
                 </>
             )}

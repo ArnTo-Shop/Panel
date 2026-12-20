@@ -299,6 +299,8 @@ function JobRow({ job, onRemove }) {
                         {job.site && <span>{job.site}</span>}
                         <span className="chip" style={{ cursor: "default", padding: "1px 8px" }}>{job.label}</span>
                         {job.via && <span title="The site refused the panel's own IP">through proxy {job.via}</span>}
+                        {/* The owner sees everyone's downloads; this is a staff member's. */}
+                        {job.by && <span>by {job.by}</span>}
                     </div>
                 </div>
                 <StatusBadge tone={s.tone}>{s.label}</StatusBadge>

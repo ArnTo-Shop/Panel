@@ -235,6 +235,16 @@ const noToken = (r) => assert.ok(!JSON.stringify(r).includes(TOKEN), "the token 
         assert.deepStrictEqual((await wl.lookup(url(HOOK_FOLLOW))).panel, []);
     });
 
+    await test("staff (panel: false): where this panel uses it is left out, the rest stays", async () => {
+        const env = await wl.lookup(url(HOOK_ENV), { panel: false });
+        assert.strictEqual(env.panel, null);
+        assert.ok(!JSON.stringify(env).includes("DISCORD_PANEL_LOG_WEBHOOK"));
+        const hook = await wl.lookup(url(HOOK), { panel: false });
+        assert.strictEqual(hook.panel, null);
+        assert.strictEqual(hook.state, "works");
+        assert.ok(!JSON.stringify(hook).includes("Khach Music"));
+    });
+
     await test("the panel's bot offline: the URL still answers; the ID alone cannot", async () => {
         online = false;
         try {

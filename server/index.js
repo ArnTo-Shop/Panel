@@ -33,7 +33,7 @@ const pricingExternalRoutes = require("./routes/pricingExternal");
 const badgeRoutes = require("./routes/badges");
 const badgeExternalRoutes = require("./routes/badgesExternal");
 const lavalinkRoutes = require("./routes/lavalink");
-const { authMiddleware, pageAuth } = require("./middleware/auth");
+const { authMiddleware, pageAuth, signedInAuth } = require("./middleware/auth");
 const { apiKeyMiddleware } = require("./middleware/apiKey");
 const nodeContext = require("./middleware/nodeContext");
 const errorHandler = require("./middleware/errorHandler");
@@ -209,10 +209,12 @@ app.use("/api/owner-access", authMiddleware, require("./routes/ownerAccess"));
 // Discord — the list on Panel Settings → Security is owner only.
 app.use("/api/cli-access/login", require("./routes/cliAccess").login);
 app.use("/api/cli-access", authMiddleware, require("./routes/cliAccess").panel);
-// Tools page: small features (bot token check, invite links, video downloads…), owner
-// only — except a finished download, fetched with its ticket (a plain link has no login).
+// Tools page: small features (bot token check, invite links, video downloads…), open to
+// everyone signed in, staff with no page included (user, 2026-12-20; the owner's own data
+// in them stays the owner's — routes/tools.js) — and a finished download, fetched with
+// its ticket (a plain link has no login).
 app.use("/api/tools/video/file", require("./routes/tools").videoFile);
-app.use("/api/tools", authMiddleware, require("./routes/tools").panel);
+app.use("/api/tools", signedInAuth("tools"), require("./routes/tools").panel);
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Serve React Build in Production

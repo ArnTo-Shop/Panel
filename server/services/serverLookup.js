@@ -255,8 +255,10 @@ const first = (...vals) => vals.find((v) => v !== null && v !== undefined) ?? nu
 /**
  * { id, createdAt, exists, via, server, owner, invite, widget, panel, discord }.
  * exists: true / false (Discord: Unknown Guild) / null (could not tell).
+ * `panel: false` (staff) leaves out where this panel uses the server (staff
+ * settings, the bus, customer projects): `panel` is null.
  */
-const lookup = async (raw) => {
+const lookup = async (raw, { panel: withPanel = true } = {}) => {
     const input = parseInput(raw);
     const client = discordBus.discordClient();
     const errors = [];
@@ -285,7 +287,7 @@ const lookup = async (raw) => {
     const [member, widget, panel] = await Promise.all([
         client ? guard("server", () => readAsMember(client, id)) : null,
         guard("widget", () => readWidget(id)),
-        onPanel(client, id),
+        withPanel ? onPanel(client, id) : null,
     ]);
     const preview = client && !member ? await guard("preview", () => readPreview(client, id)) : null;
 

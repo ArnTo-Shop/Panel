@@ -368,7 +368,8 @@ export default function DiscordIdLookup() {
                     {r.app && <AppCard app={r.app} />}
                     {r.server && <ServerCard s={r.server} />}
                     {r.channel && <ChannelCard c={r.channel} />}
-                    <PanelCard p={r.panel} />
+                    {/* null for staff: what the panel knows is the owner's */}
+                    {r.panel && <PanelCard p={r.panel} />}
                     {r.discord.errors.length > 0 && <p style={{ ...MUTED, fontSize: 11.5 }}>Discord did not answer for: {r.discord.errors.join("; ")}</p>}
                 </>
             )}

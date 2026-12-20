@@ -190,8 +190,10 @@ const onPanel = async (id) => {
  * state, webhook, channel, thread, server, app, creator, panel, discord }.
  * state: works | bad-token | deleted (the URL's answer), or with an ID alone
  * found | hidden | deleted | unknown (the bot's).
+ * `panel: false` (staff) leaves out where this panel uses it (the panel's .env,
+ * customer projects): `panel` is null.
  */
-const lookup = async (raw) => {
+const lookup = async (raw, { panel: withPanel = true } = {}) => {
     const { id, token, threadId } = parseInput(raw);
     const { createdAt } = idLookup.decode(id);
     if (createdAt > Date.now() + 60_000) throw _err("This number is not a Discord ID: its time would be in the future");
@@ -210,7 +212,7 @@ const lookup = async (raw) => {
     const [byToken, byBot, panel] = await Promise.all([
         token ? readWithToken(id, token) : null, // its errors (network, 429) end the lookup: they say nothing about the webhook
         client ? guard("the panel's bot", () => readAsBot(client, id)) : null,
-        onPanel(id),
+        withPanel ? onPanel(id) : null,
     ]);
 
     const found = byToken?.hook || byBot?.hook || null;
