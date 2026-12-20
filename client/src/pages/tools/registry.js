@@ -109,9 +109,9 @@ export const TOOLS = [
     {
         id: "discord-devtools",
         title: "Discord DevTools scripts",
-        description: "Ready-to-paste Console scripts for Discord DevTools: Game Variety, HypeSquad and Quests.",
+        description: "Ready-to-paste Console scripts for Discord DevTools: Game Variety, HypeSquad, Quests, and Token & User-Agent.",
         icon: "terminal",
-        keywords: ["discord", "devtools", "console", "script", "game variety", "hypesquad", "quest", "badge", "science", "bravery", "brilliance", "balance", "universalist"],
+        keywords: ["discord", "devtools", "console", "script", "game variety", "hypesquad", "quest", "token", "user-agent", "badge", "science", "bravery", "brilliance", "balance", "universalist"],
         variants: DEVTOOLS_SCRIPTS.map((s) => ({
             id: s.id,
             title: `${s.name} script`,

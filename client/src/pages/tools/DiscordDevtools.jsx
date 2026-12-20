@@ -11,6 +11,7 @@ import {
     VARIETY_TIERS,
     buildHypesquadScript,
     buildQuestScript,
+    buildTokenScript,
     buildVarietyScript,
     scriptById,
 } from "./devtoolsScripts";
@@ -56,6 +57,9 @@ export default function DiscordDevtools() {
         }
         if (active.id === "hypesquad") {
             return buildHypesquadScript({ houseId, token });
+        }
+        if (active.id === "token") {
+            return buildTokenScript();
         }
         return buildQuestScript({ autoEnroll, questId, token });
     }, [active.id, targetGames, overshoot, skipExisting, houseId, autoEnroll, questId, token]);
@@ -187,35 +191,43 @@ export default function DiscordDevtools() {
                     </div>
                 )}
 
-                <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                    <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 320px", minWidth: 0 }}>
-                        <span className="label" style={{ margin: 0 }}>Token override (optional)</span>
-                        <input
-                            className="input mono"
-                            type={showToken ? "text" : "password"}
-                            value={token}
-                            onChange={(e) => setToken(e.target.value)}
-                            placeholder="Leave blank to auto-detect from the open Discord client"
-                            spellCheck={false}
-                            autoComplete="off"
-                        />
-                    </label>
-                    <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        onClick={() => setShowToken((v) => !v)}
-                        title={showToken ? "Hide token" : "Show token"}
-                    >
-                        <Icon name={showToken ? "eyeOff" : "eye"} size={13} />
-                        <span>{showToken ? "Hide" : "Show"}</span>
-                    </button>
-                    {token && (
-                        <button type="button" className="btn-ghost btn-sm" onClick={() => setToken("")}>
-                            <Icon name="x" size={13} />
-                            <span>Clear</span>
+                {active.id === "token" && (
+                    <Notice tone="info">
+                        Extracts your Discord token (via webpack cache or localStorage) and navigator.userAgent, then prints both in Console.
+                    </Notice>
+                )}
+
+                {active.id !== "token" && (
+                    <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+                        <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: "1 1 320px", minWidth: 0 }}>
+                            <span className="label" style={{ margin: 0 }}>Token override (optional)</span>
+                            <input
+                                className="input mono"
+                                type={showToken ? "text" : "password"}
+                                value={token}
+                                onChange={(e) => setToken(e.target.value)}
+                                placeholder="Leave blank to auto-detect from the open Discord client"
+                                spellCheck={false}
+                                autoComplete="off"
+                            />
+                        </label>
+                        <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            onClick={() => setShowToken((v) => !v)}
+                            title={showToken ? "Hide token" : "Show token"}
+                        >
+                            <Icon name={showToken ? "eyeOff" : "eye"} size={13} />
+                            <span>{showToken ? "Hide" : "Show"}</span>
                         </button>
-                    )}
-                </div>
+                        {token && (
+                            <button type="button" className="btn-ghost btn-sm" onClick={() => setToken("")}>
+                                <Icon name="x" size={13} />
+                                <span>Clear</span>
+                            </button>
+                        )}
+                    </div>
+                )}
             </div>
 
             <div className="card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>

@@ -35,15 +35,17 @@ const test = (name, fn) => {
         buildVarietyScript,
         buildHypesquadScript,
         buildQuestScript,
+        buildTokenScript,
     } = lib;
 
     console.log("Discord DevTools scripts");
 
     test("metadata: unique ids and lookup works", () => {
-        assert.strictEqual(new Set(DEVTOOLS_SCRIPTS.map((s) => s.id)).size, 3);
+        assert.strictEqual(new Set(DEVTOOLS_SCRIPTS.map((s) => s.id)).size, 4);
         assert.ok(scriptById("variety"));
         assert.ok(scriptById("hypesquad"));
         assert.ok(scriptById("quest"));
+        assert.ok(scriptById("token"));
         assert.strictEqual(scriptById("unknown"), null);
     });
 
@@ -99,6 +101,16 @@ const test = (name, fn) => {
         new Function(one);
         assert.match(one, /AUTO_ENROLL = false;/);
         assert.match(one, /ONLY_QUEST_ID = "1234567890";/);
+    });
+
+    test("Token & User-Agent script: valid JS and prints token + userAgent", () => {
+        const code = buildTokenScript();
+        new Function(code);
+        assert.match(code, /webpackChunkdiscord_app/);
+        assert.match(code, /localStorage\.getItem\("token"\)/);
+        assert.match(code, /navigator\.userAgent/);
+        assert.match(code, /console\.log\("Token:", token\)/);
+        assert.match(code, /console\.log\("User Agent:", userAgent\)/);
     });
 
     test("no Vietnamese accented characters in client DevTools files (CLAUDE.md rule 29)", () => {

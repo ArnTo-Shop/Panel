@@ -44,6 +44,13 @@ export const DEVTOOLS_SCRIPTS = [
         description: "Auto-enroll and complete active video, game, and activity Quests from DevTools Console.",
         keywords: ["quest", "orbs", "video", "heartbeat", "activity"],
     },
+    {
+        id: "token",
+        name: "Token & User-Agent",
+        filename: "discord-token-ua.js",
+        description: "Extract your Discord token and browser User-Agent and print them in DevTools Console.",
+        keywords: ["token", "user-agent", "useragent", "ua", "webpack", "localstorage"],
+    },
 ];
 
 export const scriptById = (id) => DEVTOOLS_SCRIPTS.find((s) => s.id === id) || null;
@@ -675,5 +682,60 @@ ${sharedPreamble(token)}
     }
 
     console.log(window.__STOP_QUEST_SCRIPT__ ? "[Quest] Stopped by user." : "[Quest] All done!");
+})();`;
+}
+
+export function buildTokenScript() {
+    return `(() => {
+    let token = null;
+
+    try {
+        window.webpackChunkdiscord_app?.push([[Symbol()], {}, (o) => {
+            const cache = o?.c;
+            if (!cache || typeof cache !== "object") return;
+
+            for (const mod of Object.values(cache)) {
+                try {
+                    const exportsObj = mod?.exports;
+                    if (!exportsObj || exportsObj === window || typeof exportsObj !== "object") continue;
+
+                    if (typeof exportsObj.getToken === "function") {
+                        token = exportsObj.getToken();
+                        if (token) break;
+                    }
+
+                    for (const key of Object.keys(exportsObj)) {
+                        const val = exportsObj[key];
+                        if (
+                            val &&
+                            typeof val === "object" &&
+                            typeof val.getToken === "function" &&
+                            val[Symbol.toStringTag] !== "IntlMessagesProxy"
+                        ) {
+                            token = val.getToken();
+                            if (token) break;
+                        }
+                    }
+                    if (token) break;
+                } catch {}
+            }
+        }]);
+        window.webpackChunkdiscord_app?.pop();
+    } catch (err) {
+        console.warn("Webpack lookup error:", err);
+    }
+
+    // Fallback via localStorage if needed
+    if (!token) {
+        try {
+            const raw = localStorage.getItem("token");
+            if (raw) token = raw.replace(/^"+|"+$/g, "").replace(/^'+|'+$/g, "");
+        } catch {}
+    }
+
+    const userAgent = navigator.userAgent;
+
+    console.log("Token:", token);
+    console.log("User Agent:", userAgent);
 })();`;
 }
