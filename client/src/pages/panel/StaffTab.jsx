@@ -49,7 +49,7 @@ function Person({ s }) {
             <Avatar s={s} />
             <div style={{ minWidth: 0 }}>
                 <div>{s.userTag || <span className="muted">not signed in yet</span>}</div>
-                <span className="cell-sub mono">{s.userId}{s.note ? ` · ${s.note}` : ""}</span>
+                <div className="cell-sub mono">{s.userId}{s.note ? ` · ${s.note}` : ""}</div>
             </div>
         </div>
     );
@@ -59,12 +59,12 @@ function Online({ s }) {
     return s.online ? (
         <>
             <StatusBadge tone="success">Signed in</StatusBadge>
-            <span className="cell-sub">since {fmtDate(s.online.since)}{s.online.ip ? ` · ${s.online.ip}` : ""}</span>
+            <div className="cell-sub">since {fmtDate(s.online.since)}{s.online.ip ? ` · ${s.online.ip}` : ""}</div>
         </>
     ) : (
         <>
             <StatusBadge tone="neutral">Signed out</StatusBadge>
-            <span className="cell-sub">last login {fmtDate(s.lastLoginAt)}</span>
+            <div className="cell-sub">last login {fmtDate(s.lastLoginAt)}</div>
         </>
     );
 }
@@ -259,7 +259,7 @@ function RoleTable({ roles, pages, grants, table, defaults, onSaved }) {
                                 <tr key={g.key}>
                                     <td style={{ paddingLeft: 24, fontSize: 12, color: "var(--text-muted)" }} title={g.hint}>
                                         ↳ {g.label}
-                                        <span className="cell-sub">{g.hint}{g.edit ? " · needs Edit" : ""}</span>
+                                        <div className="cell-sub">{g.hint}{g.edit ? " · needs Edit" : ""}</div>
                                     </td>
                                     {roles.map((r) => {
                                         const level = draft[r.key]?.perms[p.key] || "none";
@@ -385,7 +385,7 @@ function Activity({ people, refreshKey }) {
                             <td className="nowrap">{names[r.userId] || r.userId}</td>
                             <td className="mono" style={{ fontSize: 12 }}>
                                 {r.action}
-                                {r.ip && <span className="cell-sub">{r.ip}</span>}
+                                {r.ip && <div className="cell-sub">{r.ip}</div>}
                             </td>
                             <td className="num">
                                 {r.status == null ? "" : <StatusBadge tone={r.status < 400 ? "success" : "danger"}>{r.status}</StatusBadge>}
