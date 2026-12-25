@@ -465,6 +465,11 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   trả `ip:port:user:pass` của một proxy đang bật ở `/proxies` (`proxySource.js`), **không bao giờ** IP VPS/node. Chỉ đọc: không
   lease, không rotate, không đổi trạng thái — panel vẫn dùng và xoay proxy như thường, bên gọi dùng ra sao không ảnh hưởng.
   Key riêng (bật / thay / tắt ở trang Proxies), không dùng API key của project (bot khách cũng có key đó).
+- **Proxy relay** (2026-12-26): proxy chỉ nhận IP đã whitelist (proxy.vn) → bật "Relay through the panel" trên proxy đó, Proxy
+  API trả địa chỉ máy chạy panel (`PROXY_RELAY_PORT`, mặc định 4280) + user/pass riêng, traffic ra bằng chính proxy đó
+  (`proxyRelay.js`, chạy trong tiến trình panel). Proxy lỗi = 502, **không bao giờ** ra thẳng bằng IP VPS. Pass gắn với key
+  Proxy API: thay / tắt key = cắt hết. Cổng chỉ mở khi có proxy bật relay; firewall do chủ mở tay. Panel đổi máy → địa chỉ
+  relay đổi, phải mở cổng + whitelist lại.
 - **WireGuard overlay:** để nguyên như hiện tại.
 
 ## 7. Kết thúc một task

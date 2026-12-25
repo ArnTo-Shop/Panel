@@ -3,6 +3,7 @@ const router = express.Router();
 const proxyStore = require("../services/proxyStore");
 const proxyPool = require("../services/proxyPool");
 const proxySource = require("../services/proxySource");
+const proxyRelay = require("../services/proxyRelay");
 
 // Mounted behind authMiddleware (see index.js).
 //
@@ -100,7 +101,9 @@ router.get("/", async (req, res, next) => {
 /** POST /api/proxies — add one proxy */
 router.post("/", async (req, res, next) => {
     try {
-        res.status(201).json(await proxyStore.create(req.body || {}));
+        const created = await proxyStore.create(req.body || {});
+        await proxyRelay.sync();
+        res.status(201).json(created);
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.message });
         next(err);
@@ -125,7 +128,9 @@ router.post("/bulk", async (req, res, next) => {
 /** PATCH /api/proxies/:id — omit `password` to keep the stored one */
 router.patch("/:id", async (req, res, next) => {
     try {
-        res.json(await proxyStore.update(req.params.id, req.body || {}));
+        const updated = await proxyStore.update(req.params.id, req.body || {});
+        await proxyRelay.sync();
+        res.json(updated);
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.message });
         next(err);
@@ -136,6 +141,7 @@ router.patch("/:id", async (req, res, next) => {
 router.delete("/:id", async (req, res, next) => {
     try {
         await proxyStore.remove(req.params.id);
+        await proxyRelay.sync();
         res.json({ ok: true });
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.message });

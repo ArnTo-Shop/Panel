@@ -28,6 +28,8 @@ const EMPTY_FORM = {
     enabled: true,
     // Which features may use this proxy. Empty = no feature can.
     uses: ["quest"],
+    // Hand it to other projects through the panel's machine (Proxy API).
+    relay: false,
     note: "",
 };
 
@@ -402,6 +404,17 @@ function ProxyModal({ proxy, features, onClose, onSaved }) {
                     Enabled (available to the pool)
                 </label>
 
+                <div>
+                    <label style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--text)" }}>
+                        <input type="checkbox" checked={form.relay} onChange={set("relay")} />
+                        Relay through the panel
+                    </label>
+                    <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "6px 0 0" }}>
+                        For providers that only accept the panel's IP. The Proxy API then returns an address on the
+                        panel's server that forwards through this proxy. The panel itself still connects directly.
+                    </p>
+                </div>
+
                 {error && <Notice tone="danger">{error}</Notice>}
 
                 <div style={{ display: "flex", gap: 12 }}>
@@ -531,6 +544,7 @@ function ProxyRow({ p, state, onTest, onRotate, onToggle, onEdit, onDelete }) {
                             {rotating ? "Rotating" : "Static"}
                         </StatusBadge>
                         {!p.enabled && <StatusBadge tone="warning">Disabled</StatusBadge>}
+                        {p.relay && <StatusBadge>Relay</StatusBadge>}
                         {p.busy && <StatusBadge tone="accent">In use</StatusBadge>}
                     </div>
                     <p className="mono" style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-muted)" }}>
@@ -600,7 +614,8 @@ function ProxySourceCard({ proxies }) {
         api.get("/proxies/source")
             .then(({ data }) => setSource(data))
             .catch((e) => setError(e.response?.data?.error || "Failed to load the proxy API."));
-    }, []);
+        // Again whenever the list reloads: switching a proxy's relay opens or closes the port.
+    }, [proxies]);
 
     const run = async (call, fallback) => {
         setConfirm(null);
@@ -679,6 +694,18 @@ function ProxySourceCard({ proxies }) {
                         the link gets the proxy login.
                     </p>
                 </>
+            )}
+            {source?.enabled && enabled.some((p) => p.relay) && source.relay && (
+                <div style={{ marginTop: 12 }}>
+                    {source.relay.listening ? (
+                        <Notice tone="info">
+                            Relay is running on port {source.relay.port}. The panel server's firewall must allow TCP{" "}
+                            {source.relay.port} from the servers of your projects.
+                        </Notice>
+                    ) : (
+                        <Notice tone="danger">Relay is not running. {source.relay.error}</Notice>
+                    )}
+                </div>
             )}
             {source?.enabled && !source.key && (
                 <Notice tone="warning">The key can no longer be shown. Replace it to get a new link.</Notice>

@@ -253,6 +253,8 @@ const startBackgroundServices = () => {
     samplerService.start();
     // Rotates registered rotating proxies while they are idle; never mid-run.
     proxyStore.startRotationScheduler();
+    // Proxies handed to other projects through this machine (their provider only accepts its IP).
+    require("./services/proxyRelay").start();
     // Daily Lavalink release check (02:00 in the timezone stored in the settings).
     lavalinkUpdater.start().catch((e) => console.error("[Lavalink] Scheduler start failed:", e.message));
     // Resume any quest accounts that were running before a restart (or a move).

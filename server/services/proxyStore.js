@@ -11,7 +11,7 @@
  * DB model `proxies` (one record per proxy endpoint):
  *   { _id, label, protocol, host, port, username, password{iv,tag,data}|null,
  *     type: "static" | "rotating", rotateUrl, rotateMinIntervalSec,
- *     rotateIdleIntervalSec, enabled, uses: [], note,
+ *     rotateIdleIntervalSec, enabled, uses: [], relay, note,
  *     lastRotatedAt, lastRotateError, lastCheckedAt, lastIp, lastError, failCount,
  *     createdAt, updatedAt }
  *
@@ -130,6 +130,8 @@ function _normalize(input = {}, existing = null) {
         enabled:
             input.enabled === undefined ? existing?.enabled !== false : input.enabled !== false,
         uses: uses.length ? uses : DEFAULT_USES,
+        // The proxy API hands out the panel's relay instead of this address (proxyRelay.js).
+        relay: (input.relay ?? existing?.relay) === true,
         note: String(input.note ?? existing?.note ?? "").trim(),
         updatedAt: Date.now(),
     };
@@ -178,6 +180,7 @@ function publicView(rec) {
         rotateIdleIntervalSec: rec.rotateIdleIntervalSec ?? 0,
         enabled: rec.enabled !== false,
         uses: rec.uses ?? DEFAULT_USES,
+        relay: rec.relay === true,
         note: rec.note ?? "",
         lastRotatedAt: rec.lastRotatedAt ?? null,
         lastRotateError: rec.lastRotateError ?? null,
