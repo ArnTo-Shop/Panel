@@ -461,6 +461,10 @@ thích — re-take là "hợp thức hoá" trạng thái hiện tại.
   lưu ở panel (mã hoá), bot không lưu gì, panel không gọi bot. Deploy: panel → arnto-link → assistant.
   **Liên kết tự huỷ sau 7 ngày** kể từ lúc khách liên kết (2026-12-17): panel thu hồi ở Discord + xoá, như staff unlink (job
   mỗi giờ, và `/check` gặp liên kết quá hạn thì huỷ ngay); liên kết lại = tính lại 7 ngày.
+- **Proxy API** (2026-12-25): panel làm nguồn proxy cho project bên ngoài: `GET /api/public/proxy?key=…` (`&id=`, `&format=txt`)
+  trả `ip:port:user:pass` của một proxy đang bật ở `/proxies` (`proxySource.js`), **không bao giờ** IP VPS/node. Chỉ đọc: không
+  lease, không rotate, không đổi trạng thái — panel vẫn dùng và xoay proxy như thường, bên gọi dùng ra sao không ảnh hưởng.
+  Key riêng (bật / thay / tắt ở trang Proxies), không dùng API key của project (bot khách cũng có key đó).
 - **WireGuard overlay:** để nguyên như hiện tại.
 
 ## 7. Kết thúc một task

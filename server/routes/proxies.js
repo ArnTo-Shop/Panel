@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const proxyStore = require("../services/proxyStore");
 const proxyPool = require("../services/proxyPool");
+const proxySource = require("../services/proxySource");
 
 // Mounted behind authMiddleware (see index.js).
 //
@@ -48,6 +49,35 @@ router.patch("/settings/:feature", async (req, res, next) => {
         res.json(await proxyPool.describePool(req.params.feature));
     } catch (err) {
         if (err.status) return res.status(err.status).json({ error: err.message });
+        next(err);
+    }
+});
+
+// ── Proxy API: giving these proxies to other projects (services/proxySource.js) ───
+
+/** GET /api/proxies/source — is the API on, and its key */
+router.get("/source", async (req, res, next) => {
+    try {
+        res.json(await proxySource.describe());
+    } catch (err) {
+        next(err);
+    }
+});
+
+/** POST /api/proxies/source/key — turn it on, or replace the key */
+router.post("/source/key", async (req, res, next) => {
+    try {
+        res.status(201).json(await proxySource.newKey());
+    } catch (err) {
+        next(err);
+    }
+});
+
+/** DELETE /api/proxies/source/key — turn it off */
+router.delete("/source/key", async (req, res, next) => {
+    try {
+        res.json(await proxySource.turnOff());
+    } catch (err) {
         next(err);
     }
 });

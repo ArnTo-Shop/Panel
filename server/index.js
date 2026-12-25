@@ -176,6 +176,8 @@ app.use("/api/decors", pageAuth("decors"), decorRoutes);
 app.use("/api/public/decors", require("./routes/decorsPublic"));
 // Public: arnto-link hands over Discord's one-time code for Server Check (state signed, code needs our secret).
 app.use("/api/public/server-check", require("./routes/serverCheck").public);
+// Public: hands out one of the owner's proxies to whoever holds its key (services/proxySource.js).
+app.use("/api/public/proxy", require("./routes/proxySource"));
 app.use("/api/quests", pageAuth("quests"), questRoutes);
 app.use("/api/pricing", pageAuth("pricing"), pricingRoutes);
 app.use("/api/payment-accounts", authMiddleware, require("./routes/paymentAccounts"));

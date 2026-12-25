@@ -586,6 +586,141 @@ function ProxyRow({ p, state, onTest, onRotate, onToggle, onEdit, onDelete }) {
     );
 }
 
+// ── Proxy API: other projects fetch these proxies from the panel ─────────────
+
+function ProxySourceCard({ proxies }) {
+    const [source, setSource] = useState(null);
+    const [pick, setPick] = useState("");
+    const [error, setError] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const [confirm, setConfirm] = useState(null); // "replace" | "off"
+
+    useEffect(() => {
+        api.get("/proxies/source")
+            .then(({ data }) => setSource(data))
+            .catch((e) => setError(e.response?.data?.error || "Failed to load the proxy API."));
+    }, []);
+
+    const run = async (call, fallback) => {
+        setConfirm(null);
+        setError("");
+        setBusy(true);
+        try {
+            setSource((await call()).data);
+        } catch (e) {
+            setError(e.response?.data?.error || fallback);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const newKey = () => run(() => api.post("/proxies/source/key"), "Could not create the key.");
+    const turnOff = () => run(() => api.delete("/proxies/source/key"), "Could not turn the API off.");
+
+    const enabled = proxies.filter((p) => p.enabled);
+    // A proxy deleted or disabled meanwhile falls back to "any".
+    const id = enabled.some((p) => p._id === pick) ? pick : "";
+    const link = (key) => `${window.location.origin}/api/public/proxy?key=${key}${id ? `&id=${id}` : ""}`;
+
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(link(source.key));
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+        } catch {
+            setError("The browser blocked the clipboard.");
+        }
+    };
+
+    return (
+        <div className="card" style={{ padding: "18px 20px", marginBottom: 20 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <h2 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>Proxy API</h2>
+                {source && (
+                    <StatusBadge tone={source.enabled ? "success" : "warning"}>{source.enabled ? "On" : "Off"}</StatusBadge>
+                )}
+            </div>
+            <p style={{ margin: "6px 0 12px", fontSize: 12, color: "var(--text-muted)" }}>
+                Other projects call this link to get one of the enabled proxies below as ip:port:user:pass, never a
+                VPS node. The panel keeps using and rotating the proxy as usual, so its IP can change while a project
+                is using it.
+            </p>
+
+            {source?.enabled && source.key && (
+                <>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <select
+                            className="input"
+                            style={{ width: 190 }}
+                            aria-label="Proxy the link returns"
+                            value={id}
+                            onChange={(e) => setPick(e.target.value)}
+                        >
+                            <option value="">Any proxy (random)</option>
+                            {enabled.map((p) => (
+                                <option key={p._id} value={p._id}>
+                                    {p.label}
+                                </option>
+                            ))}
+                        </select>
+                        <input
+                            className="input mono"
+                            style={{ flex: 1, minWidth: 220 }}
+                            aria-label="Proxy API link"
+                            readOnly
+                            value={link(`${source.key.slice(0, 7)}…`)}
+                        />
+                        <button type="button" className="btn-primary" onClick={copy}>
+                            {copied ? "Copied" : "Copy link"}
+                        </button>
+                    </div>
+                    <p style={{ margin: "8px 0 0", fontSize: 11, color: "var(--text-dim)" }}>
+                        Returns JSON; add <span className="mono">&amp;format=txt</span> for the plain line. Anyone with
+                        the link gets the proxy login.
+                    </p>
+                </>
+            )}
+            {source?.enabled && !source.key && (
+                <Notice tone="warning">The key can no longer be shown. Replace it to get a new link.</Notice>
+            )}
+            {error && (
+                <div style={{ marginTop: 12 }}>
+                    <Notice tone="danger">{error}</Notice>
+                </div>
+            )}
+
+            {source && (
+                <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    {source.enabled ? (
+                        <>
+                            <button className="btn-ghost btn-sm" disabled={busy} onClick={() => setConfirm("replace")}>
+                                <Icon name="refresh" size={14} /> Replace key
+                            </button>
+                            <button className="btn-ghost btn-sm is-danger" disabled={busy} onClick={() => setConfirm("off")}>
+                                Turn off
+                            </button>
+                        </>
+                    ) : (
+                        <button className="btn-primary btn-sm" disabled={busy} onClick={newKey}>
+                            Turn on
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {confirm && (
+                <ConfirmModal
+                    title={confirm === "replace" ? "Replace key" : "Turn off the proxy API"}
+                    message="Every project using the current link stops getting proxies until you give it a new one."
+                    confirmText={confirm === "replace" ? "Replace" : "Turn off"}
+                    onConfirm={confirm === "replace" ? newKey : turnOff}
+                    onCancel={() => setConfirm(null)}
+                />
+            )}
+        </div>
+    );
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ProxiesPage() {
@@ -763,6 +898,8 @@ export default function ProxiesPage() {
                 onNodeToggle={toggleNode}
                 saving={savingSettings}
             />
+
+            <ProxySourceCard proxies={proxies} />
 
             {loading ? (
                 <p style={{ fontSize: 13, color: "var(--text-muted)" }}>Loading…</p>

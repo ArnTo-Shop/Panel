@@ -157,6 +157,11 @@ function _password(rec) {
     }
 }
 
+/** The login in clear — only for handing the proxy out (services/proxySource.js). */
+function credentials(rec) {
+    return { username: rec.username ?? "", password: _password(rec) };
+}
+
 /** Public shape — never leaks the credential, only whether one is stored. */
 function publicView(rec) {
     return {
@@ -514,6 +519,8 @@ module.exports = {
     KNOWN_USES,
     DEFAULT_USES,
     publicView,
+    credentials,
+    all,
     list,
     get,
     usable,
