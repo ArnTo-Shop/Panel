@@ -153,6 +153,37 @@ const IMPORT = {
         throws(() => menus.deleteProduct(p.id), 404);
     });
 
+    await test("automatic replies: per service + product, switch off, clean up", () => {
+        const replies = (key) => menus.get().services.find((s) => s.key === key).replies;
+        const p = menus.createProduct({ name: "YouTube", services: ["buy", "bh"] });
+        assert.deepStrictEqual(replies("buy"), {}, "none by default");
+
+        const before = notified.length;
+        menus.setReply("buy", p.id, { text: "  b cần mua yt mấy tháng ạ\r\n{owner}  " });
+        assert.strictEqual(notified.length, before + 1, "the shop re-reads");
+        assert.deepStrictEqual(replies("buy"), { [p.id]: { text: "b cần mua yt mấy tháng ạ\n{owner}", enabled: true } });
+        assert.deepStrictEqual(replies("bh"), {}, "another service with the same product is untouched");
+
+        menus.setReply("buy", p.id, { enabled: false });
+        assert.deepStrictEqual(replies("buy")[p.id], { text: "b cần mua yt mấy tháng ạ\n{owner}", enabled: false }, "off keeps the text");
+        menus.setReply("buy", p.id, { text: "tạm ngưng" });
+        assert.strictEqual(replies("buy")[p.id].enabled, false, "editing does not switch it on");
+        menus.setReply("buy", "other", { text: "bạn cần gì ạ" });
+        menus.updateService("buy", { label: "Mua Sắm" }); // /menu knows nothing of replies
+        assert.deepStrictEqual(Object.keys(replies("buy")).sort(), [p.id, "other"].sort());
+
+        throws(() => menus.setReply("nope", p.id, { text: "x" }), 404);
+        throws(() => menus.setReply("buy", "constructor", { text: "x" }), 404);
+        throws(() => menus.setReply("sp", p.id, { text: "x" }), 409);
+        throws(() => menus.setReply("buy", p.id, { text: "ạ".repeat(401) }), 400); // 3 bytes each
+        menus.setReply("buy", p.id, { text: "ạ".repeat(400) });
+
+        menus.setReply("buy", "other", { text: "  " });
+        assert.deepStrictEqual(Object.keys(replies("buy")), [p.id], "an empty text removes it");
+        menus.deleteProduct(p.id);
+        assert.deepStrictEqual(replies("buy"), {}, "gone with its product");
+    });
+
     await test("settings: Khác and sellers (bulk replace keeps bank + active)", () => {
         let m = menus.updateSettings({ other: { enabled: false, suffix: "Khác Nữa" } });
         assert.deepStrictEqual([m.other.enabled, m.other.suffix, m.other.label, m.other.sellerId], [false, "khác-nữa", "Khác", KHAI]);
@@ -298,6 +329,9 @@ const IMPORT = {
             // it toggles a product's menu membership / shown flag, and that refreshes.
             await call("", "PUT", `/page/products/${made.json.id}/menus`, { enabled: false });
             assert.strictEqual(notified.length, before + 1);
+            const replied = await call("", "PUT", "/page/services/buy/replies/other", { text: "hi" });
+            assert.deepStrictEqual(replied.json.services.find((s) => s.key === "buy").replies, { other: { text: "hi", enabled: true } });
+            assert.strictEqual((await call("shop", "GET", "/ext/")).json.services.find((s) => s.key === "buy").replies.other.text, "hi", "the shop reads it");
             // …and it can no longer create/rename products or touch sellers — those
             // routes are gone from the panel router (Products page / owner-only Sellers).
             assert.strictEqual((await call("", "POST", "/page/products", { name: "x" })).status, 404, "panel does not create products");

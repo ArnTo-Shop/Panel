@@ -27,6 +27,7 @@ const menus = require("../services/ticketMenuService");
 //   Panel (buildPanel()):
 //     GET    /                     the same view + ownerName
 //     POST   /services   PUT /services/:key   DELETE /services/:key   POST /services/:key/move
+//     PUT    /services/:key/replies/:productId  { text, enabled }  automatic reply ("other" = "Khác")
 //     POST   /products/:id/move    { position }         order (shared by every menu)
 //     PUT    /products/:id/menus   { services, enabled } which menus a product is in / shown in
 //     PUT    /settings             { other }            "Khác" only — sellers are owner only
@@ -107,6 +108,12 @@ const buildPanel = () => {
     router.put("/services/:key", handle((req) => menus.updateService(req.params.key, req.body || {}, opts)));
     router.delete("/services/:key", handle((req) => menus.deleteService(req.params.key, opts)));
     router.post("/services/:key/move", handle((req) => menus.moveService(req.params.key, req.body?.position, opts)));
+
+    // What the shop's account answers when a customer picks this service + product.
+    router.put(
+        "/services/:key/replies/:productId",
+        handle((req) => menus.setReply(req.params.key, req.params.productId, { text: req.body?.text, enabled: req.body?.enabled }, opts)),
+    );
 
     // Composition only: a product's order, and which menus it is in / whether it shows.
     router.post("/products/:id/move", handle((req) => menus.moveProduct(req.params.id, req.body?.position, opts)));

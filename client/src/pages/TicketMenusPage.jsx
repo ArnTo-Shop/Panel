@@ -16,10 +16,15 @@ import { DataTable, EmptyState, Field, Icon, Modal, Notice, PageHeader, Toggle }
 //  longer creates products or sellers — those are their own pages:
 //    • Products  (/products) — create / edit / delete a product
 //    • Sellers   (/sellers)  — owner only (bank accounts)
+//
+//  Auto replies: per service + product (or "Other"), a message the shop's own
+//  account (ArnTo-SelfBot) sends in the ticket right after the customer picks.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const errMsg = (err, fallback) => err?.response?.data?.error || err?.message || fallback;
 const ALL = "__all";
+const OTHER = "other"; // "Other" as a key of service.replies
+const bytes = (s) => new TextEncoder().encode(String(s || "").trim()).length;
 
 // ── Building blocks ──────────────────────────────────────────────────────────
 
@@ -143,6 +148,41 @@ function OtherForm({ initial, onSave, saving }) {
     );
 }
 
+function ReplyForm({ service, product, initial, vars, limit, onSave, saving }) {
+    const [text, setText] = useState(initial?.text || "");
+    const used = bytes(text);
+    const tooLong = used > limit;
+    return (
+        <form
+            onSubmit={(e) => {
+                e.preventDefault();
+                onSave({ text });
+            }}
+            style={{ display: "flex", flexDirection: "column", gap: 14 }}
+        >
+            <Field
+                label={`When a customer picks ${service.label} → ${product.label}`}
+                hint={
+                    <>
+                        Sent once in the ticket by the shop's own account, after the seller ping. Variables: {vars.map((v) => <code key={v} className="mono" style={{ marginRight: 6 }}>{v}</code>)}—{" "}
+                        {"{owner}"} mentions the customer. Empty: no reply.{" "}
+                        <span style={{ color: tooLong ? "var(--danger)" : undefined }}>
+                            {used.toLocaleString("en-US")} / {limit.toLocaleString("en-US")} bytes
+                        </span>
+                    </>
+                }
+            >
+                <textarea className="input" rows={5} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+            </Field>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button type="submit" className="btn-primary" disabled={saving || tooLong}>
+                    {saving ? "Saving…" : "Save"}
+                </button>
+            </div>
+        </form>
+    );
+}
+
 const emptyService = { key: "", label: "", emoji: "", description: "", category: "", ping: "", enabled: true };
 
 // ── Products of one service (or all of them) ─────────────────────────────────
@@ -196,6 +236,42 @@ function ProductRows({ rows, all, services, sellers, scope, canEdit, onToggle, o
                     )}
                 </tr>
             ))}
+        </DataTable>
+    );
+}
+
+// ── Automatic replies of one service ─────────────────────────────────────────
+
+function ReplyRows({ service, rows, canEdit, onEdit, onToggle }) {
+    return (
+        <DataTable columns={["Product", "Reply", "On", ...(canEdit ? [""] : [])]}>
+            {rows.map((p) => {
+                const reply = service.replies?.[p.id];
+                return (
+                    <tr key={p.id} style={{ opacity: p.enabled ? 1 : 0.55 }}>
+                        <td style={{ minWidth: 110 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                <Emoji value={p.emoji} />
+                                <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontWeight: 500 }}>{p.label}</div>
+                                    {!p.enabled && <div className="cell-sub">Hidden in the menu</div>}
+                                </div>
+                            </div>
+                        </td>
+                        <td style={{ minWidth: 120, whiteSpace: "pre-wrap", overflowWrap: "anywhere", opacity: reply && !reply.enabled ? 0.55 : 1 }}>
+                            {reply ? reply.text : <span style={{ color: "var(--text-dim)" }}>—</span>}
+                        </td>
+                        <td>
+                            <Toggle checked={!!reply?.enabled} disabled={!canEdit || !reply} onChange={(v) => onToggle(p, v)} />
+                        </td>
+                        {canEdit && (
+                            <td className="actions">
+                                <IconButton title={reply ? "Edit the reply" : "Write a reply"} icon={reply ? "pencil" : "plus"} onClick={() => onEdit(p)} />
+                            </td>
+                        )}
+                    </tr>
+                );
+            })}
         </DataTable>
     );
 }
@@ -271,6 +347,15 @@ export default function TicketMenusPage() {
         const p = products.find((x) => x.id === id);
         if (p) setMenus(p, [...p.services, selected]);
     };
+
+    const saveReply = (productId, body, opts) => run(() => api.put(`/ticket-menus/services/${modal?.service?.key || service.key}/replies/${productId}`, body), opts);
+    const replyRows = service
+        ? [
+              ...rows.map((p) => ({ id: p.id, label: p.name, emoji: p.emoji, enabled: p.enabled })),
+              { id: OTHER, label: data.other.label, emoji: data.other.emoji, enabled: data.other.enabled },
+          ]
+        : [];
+    const repliesOn = replyRows.filter((p) => service.replies?.[p.id]?.enabled).length;
 
     const askTakeOut = (p) =>
         setConfirm({
@@ -392,6 +477,7 @@ export default function TicketMenusPage() {
                                     <div className="tab-bar" style={{ marginLeft: "auto" }}>
                                         {[
                                             ["products", `Products (${rows.length})`],
+                                            ["replies", `Auto replies (${repliesOn})`],
                                             ["preview", "Preview"],
                                         ].map(([id, label]) => (
                                             <button key={id} className={`tab-item ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>
@@ -458,6 +544,19 @@ export default function TicketMenusPage() {
                                             </Link>
                                         </div>}
                                     </>
+                                ) : tab === "replies" ? (
+                                    <>
+                                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                                            What the shop's own account answers in the ticket when a customer picks “{service.label}” and one of these.
+                                        </div>
+                                        <ReplyRows
+                                            service={service}
+                                            rows={replyRows}
+                                            canEdit={canEdit}
+                                            onEdit={(p) => setModal({ kind: "reply", service, item: p })}
+                                            onToggle={(p, enabled) => saveReply(p.id, { enabled }, { close: false })}
+                                        />
+                                    </>
                                 ) : (
                                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16 }}>
                                         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -490,6 +589,19 @@ export default function TicketMenusPage() {
             {modal?.kind === "service" && (
                 <Modal title={modal.item ? `Edit "${modal.item.label}"` : "New service"} onClose={() => setModal(null)}>
                     <ServiceForm initial={modal.item ? { ...emptyService, ...modal.item } : emptyService} isNew={!modal.item} pingVars={data.pingVars} onSave={saveService} saving={saving} />
+                </Modal>
+            )}
+            {modal?.kind === "reply" && (
+                <Modal title="Automatic reply" onClose={() => setModal(null)} width={640}>
+                    <ReplyForm
+                        service={modal.service}
+                        product={modal.item}
+                        initial={modal.service.replies?.[modal.item.id]}
+                        vars={data.replyVars}
+                        limit={data.replyBytes}
+                        onSave={(body) => saveReply(modal.item.id, body)}
+                        saving={saving}
+                    />
                 </Modal>
             )}
             {modal?.kind === "other" && (

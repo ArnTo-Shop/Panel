@@ -29,6 +29,9 @@ const discordBus = require("./discordBus");
 //    - "__ticketMenu" { owner, imported, services[], other, updatedAt }  — the
 //                     composition: the services, "Khác", and which project owns
 //                     the menus. Products and sellers are referenced by id.
+//                     A service also carries `replies` { productId | "other":
+//                     { text, enabled } } — what the shop's own account says in
+//                     the ticket once the customer picked that pair.
 //
 //  The service works on one assembled document (owner, imported, services,
 //  products, other, sellers, updatedAt); load() stitches it from the three rows,
@@ -52,6 +55,12 @@ const CUSTOM_EMOJI = /^<a?:[A-Za-z0-9_~]{2,32}:\d{17,20}>$/;
 const UNICODE_EMOJI = /^(?=.*[^\x00-\x7f])[\p{Extended_Pictographic}\p{Emoji_Component}‍️⃣]{1,16}$/u;
 const BANK_FIELD = /^[A-Za-z0-9]+$/; // a bank code / account number — letters and digits only
 const MAX_DELEGATES = 10;
+const OTHER_ID = "other"; // "Khác" as a menu value and as a key of service.replies
+// The shop sends "$rq <base64url of the text>" for ArnTo-SelfBot to say, and that
+// command must stay under Discord's 2000 characters (~1490 bytes of text). Below
+// that, so the variables have room to grow into names.
+const REPLY_BYTES = 1200;
+const REPLY_VARS = ["{owner}", "{product}", "{service}"];
 
 const PING_VARS = ["{seller}", "{staff}", "{owner}", "{product}", "{service}", "{ticket}"];
 const defaultPing = () => "{seller} {staff} ơi! có {owner} cần **{service}** - sản phẩm **{product}** nè! Bạn vào đây nhanh nhé!";
@@ -315,13 +324,15 @@ const move = (arr, from, to) => {
 const view = (doc = load()) => ({
     owner: doc.owner,
     imported: doc.imported,
-    services: doc.services.map((s) => ({ ...s, products: shownIn(doc, s.key).length })),
+    services: doc.services.map((s) => ({ ...s, replies: s.replies || {}, products: shownIn(doc, s.key).length })),
     products: doc.products,
     other: doc.other,
     sellers: doc.sellers,
     updatedAt: doc.updatedAt,
     limit: LIMIT,
     pingVars: PING_VARS,
+    replyVars: REPLY_VARS,
+    replyBytes: REPLY_BYTES,
 });
 
 const get = () => view();
@@ -393,6 +404,27 @@ const moveService = (key, position, opts) =>
         move(doc.services, doc.services.indexOf(findService(doc, key)), position);
     }, opts);
 
+// ── Automatic replies ────────────────────────────────────────────────────────
+
+/**
+ * What the shop's account says when a customer picks `productId` (or "other")
+ * under this service. An empty text removes the reply; `enabled: false` keeps it
+ * for later ("sold out" comes and goes). Fields left out stay as they are.
+ */
+const setReply = (key, productId, input = {}, opts) =>
+    mutate((doc) => {
+        const s = findService(doc, key);
+        const id = String(productId || "");
+        if (id !== OTHER_ID && !findProduct(doc, id).services.includes(s.key)) throw httpError(409, `That product is not in "${s.label}"`);
+        const current = s.replies?.[id];
+        const text = input.text !== undefined ? String(input.text ?? "").replace(/\r\n/g, "\n").trim() : current?.text || "";
+        if (Buffer.byteLength(text, "utf8") > REPLY_BYTES) {
+            throw httpError(400, `The reply is too long — at most ${REPLY_BYTES} bytes (about ${Math.floor(REPLY_BYTES / 1.5)} Vietnamese characters)`);
+        }
+        const { [id]: _old, ...rest } = s.replies || {};
+        s.replies = text ? { ...rest, [id]: { text, enabled: input.enabled !== undefined ? !!input.enabled : current?.enabled ?? true } } : rest;
+    }, opts);
+
 // ── Products ─────────────────────────────────────────────────────────────────
 
 const productFields = (doc, input, current = {}) => {
@@ -430,6 +462,7 @@ const deleteProduct = (id, opts) =>
     mutate((doc) => {
         const p = findProduct(doc, id);
         doc.products = doc.products.filter((x) => x !== p);
+        for (const s of doc.services) if (s.replies) delete s.replies[p.id];
     }, opts);
 
 const moveProduct = (id, position, opts) =>
@@ -605,6 +638,7 @@ module.exports = {
     updateService,
     deleteService,
     moveService,
+    setReply,
     createProduct,
     updateProduct,
     deleteProduct,
